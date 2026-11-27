@@ -30,10 +30,23 @@ describe('translateOmpFrame', () => {
       type: 'response',
       command: 'get_state',
       success: true,
-      data: { sessionId: 'session-1', model: { provider: 'openai', id: 'gpt-5.5' } },
-    })).toEqual([
-      { type: 'system', sessionId: 'session-1', model: 'openai/gpt-5.5' },
-    ]);
+      data: {
+        sessionId: 'session-1',
+        model: { provider: 'openai', id: 'gpt-5.5' },
+        todoPhases: [{
+          name: 'Lark controls',
+          tasks: [{ content: 'Show model', status: 'in_progress' }],
+        }],
+      },
+    })).toEqual([{
+      type: 'system',
+      sessionId: 'session-1',
+      model: 'openai/gpt-5.5',
+      todoPhases: [{
+        name: 'Lark controls',
+        tasks: [{ content: 'Show model', status: 'in_progress' }],
+      }],
+    }]);
   });
 
   it('maps text and thinking deltas', () => {

@@ -8,6 +8,7 @@ import {
   accountValidatingCard,
 } from './account-cards';
 import { configCancelledCard, configFormCard, configSavedCard } from './config-card';
+import { modelFailureCard, modelFormCard, modelSavedCard } from './model-card';
 import { renderOmpUiRequestCard, renderOmpUiResultCard } from './omp-ui';
 import { renderCard } from './run-renderer';
 import { initialState, markInterrupted } from './run-state';
@@ -35,8 +36,10 @@ describe('English Lark surfaces', () => {
         sessionId: 'session-123',
         sessionStale: true,
         agentName: 'Oh My Pi',
-        scope: 'chat:topic',
-        chatMode: 'topic',
+        scope: 'chat:thread',
+        chatMode: 'group',
+        threadScoped: true,
+        model: 'openai/gpt-5.6-sol',
       }),
       helpCard(),
       workspacesCard('/repo', { repo: '/repo' }),
@@ -49,6 +52,13 @@ describe('English Lark surfaces', () => {
       configFormCard(config),
       configSavedCard(config),
       configCancelledCard(),
+      modelFormCard({
+        currentModel: 'openai/gpt-5.6-sol',
+        scopeOverride: true,
+        availableModels: ['openai/gpt-5.6-sol', 'anthropic/claude-opus-4-6'],
+      }),
+      modelSavedCard('openai/gpt-5.6-sol', false),
+      modelFailureCard('Unknown model'),
       renderOmpUiRequestCard({ id: 'ui-1', method: 'confirm', title: 'Continue?', message: 'Proceed?' }),
       renderOmpUiResultCard('Continue?', 'submitted'),
       renderCard(markInterrupted(initialState)),

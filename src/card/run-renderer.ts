@@ -17,6 +17,8 @@ type Group = ToolGroup | TextGroup;
 
 export function renderCard(state: RunState): object {
   const elements: object[] = [];
+  const headline = runHeadline(state);
+  if (headline) elements.push(noteMd(headline));
 
   if (state.activity) {
     elements.push(noteMd(`⎋ ${escapeInline(state.activity.text)}`));
@@ -263,6 +265,12 @@ function summaryText(state: RunState): string {
   if (state.footer === 'streaming') return 'Responding';
   if (state.footer === 'waiting_input') return 'Waiting for input';
   return 'Thinking';
+}
+
+function runHeadline(state: RunState): string {
+  if (!state.taskTitle) return '';
+  const collaborators = state.collaborators ? `👥 ${state.collaborators} · ` : '';
+  return `${collaborators}🪽 **LARK:** ${escapeInline(state.taskTitle)}`;
 }
 
 function escapeInline(value: string): string {

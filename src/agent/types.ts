@@ -61,8 +61,18 @@ export interface AgentHostUriScheme {
   handle(req: { operation: 'read' | 'write'; url: string; content?: string }): Promise<AgentHostUriResult>;
 }
 
+export interface AgentTodoTask {
+  content: string;
+  status: string;
+}
+
+export interface AgentTodoPhase {
+  name: string;
+  tasks: AgentTodoTask[];
+}
+
 export type AgentEvent =
-  | { type: 'system'; sessionId?: string; cwd?: string; model?: string }
+  | { type: 'system'; sessionId?: string; cwd?: string; model?: string; todoPhases?: AgentTodoPhase[] }
   | { type: 'text'; delta: string }
   | { type: 'thinking'; delta: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }

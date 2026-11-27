@@ -66,33 +66,36 @@ export interface StatusInfo {
   sessionId?: string;
   sessionStale: boolean;
   agentName: string;
-  /** Session scope (= chatId or chatId:threadId in topic groups). */
+  /** Session scope (= chatId or chatId:threadId for native group threads). */
   scope: string;
   /** Chat mode — used to label scope. */
   chatMode: 'p2p' | 'group' | 'topic';
+  threadScoped?: boolean;
+  model?: string;
 }
 
 export function statusCard(info: StatusInfo): object {
   const sessionLine = info.sessionId
     ? `\`${info.sessionId.slice(0, 8)}…\`${info.sessionStale ? ' ⚠️ old cwd; the next message starts a new session' : ''}`
     : '(none)';
-  // For topic groups, surface that the scope is per-topic so the user
-  // knows /cd / /new only affect this topic.
+  // Thread-scoped commands affect only this native group thread.
   const scopeLine =
-    info.chatMode === 'topic'
-      ? `\`${escapeCode(info.scope)}\` _(topic-specific session)_`
+    info.threadScoped
+      ? `\`${escapeCode(info.scope)}\` _(thread-specific session)_`
       : `\`${escapeCode(info.scope)}\``;
   const lines = [
     `🧭 **scope**: ${scopeLine}`,
     `📁 **cwd**: \`${escapeCode(info.cwd)}\``,
     `🔗 **session**: ${sessionLine}`,
     `🤖 **agent**: ${escapeMd(info.agentName)}`,
+    `🧠 **model**: \`${escapeCode(info.model ?? 'OMP default')}\``,
   ];
   return shell('📊 Current status', [
     divMd(lines.join('\n')),
     HR,
     actions([
       { text: '🆕 New session', value: { cmd: 'new' }, style: 'primary' },
+      { text: '🤖 Model', value: { cmd: 'model' } },
       { text: '📂 Workspaces', value: { cmd: 'ws.list' } },
       { text: '💡 Help', value: { cmd: 'help' } },
     ]),
@@ -112,6 +115,7 @@ export function helpCard(): object {
         '- `/account` — view the current app; `/account change` replaces credentials and reconnects',
         '- `/config` — adjust response mode, tool display, access, and other preferences',
         '- `/status` — show current status',
+        '- `/model [provider/model|default]` — set the model for this Lark session',
         '- `/stop` — stop the active run; the run card also has a stop button',
         '- `/timeout [N|off|default]` — configure the current session idle timeout',
         '- `/ps` — list all local bot processes and identify the one replying',

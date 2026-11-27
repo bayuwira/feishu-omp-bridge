@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
-import type { AgentEvent, AgentUiNoticeType } from '../types';
+import type { AgentEvent, AgentTodoPhase, AgentUiNoticeType } from '../types';
 
 interface OmpModel {
   provider?: string;
@@ -27,6 +27,7 @@ interface OmpState {
   sessionId?: string;
   model?: OmpModel;
   agentInvoked?: boolean;
+  todoPhases?: unknown;
 }
 
 interface OmpAssistantEvent {
@@ -196,7 +197,15 @@ function* translateResponse(frame: OmpFrame): Generator<AgentEvent> {
 
   const sessionId = typeof frame.data.sessionId === 'string' ? frame.data.sessionId : undefined;
   const model = formatModel(frame.data.model);
-  if (sessionId || model) yield { type: 'system', sessionId, model };
+  const todoPhases = parseTodoPhases(frame.data.todoPhases);
+  if (sessionId || model || todoPhases.length > 0) {
+    yield {
+      type: 'system',
+      sessionId,
+      model,
+      ...(todoPhases.length > 0 ? { todoPhases } : {}),
+    };
+  }
 }
 
 function* translateMessageUpdate(evt: OmpAssistantEvent | undefined): Generator<AgentEvent> {
@@ -365,6 +374,18 @@ function renderContentBlock(block: unknown): string {
   if (block.type === 'text' && typeof block.text === 'string') return block.text;
   if (block.type === 'image') return '[image]';
   return stableStringify(block);
+}
+
+function parseTodoPhases(value: unknown): AgentTodoPhase[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((phase) => {
+    if (!isRecord(phase) || typeof phase.name !== 'string' || !Array.isArray(phase.tasks)) return [];
+    const tasks = phase.tasks.flatMap((task) => {
+      if (!isRecord(task) || typeof task.content !== 'string' || typeof task.status !== 'string') return [];
+      return [{ content: task.content, status: task.status }];
+    });
+    return [{ name: phase.name, tasks }];
+  });
 }
 
 function formatModel(model: OmpModel | undefined): string | undefined {

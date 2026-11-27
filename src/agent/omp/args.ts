@@ -32,6 +32,19 @@ When the user sends or quotes an interactive card, the bridge inserts its JSON i
 When you use \`lark-cli im send-card\` to send an interactive card and want button clicks returned to the current OMP session, each button's \`value\` object must include \`__codex_cb: true\`. The bridge removes \`__codex_cb\` and returns the payload as a \`[card-click] {...}\` message.
 
 Do not add \`__codex_cb\` to display-only cards.
+
+## Lark resources and learning
+
+When a user gives a Lark message or thread link, read the complete thread with
+\`lark-cli im +threads-messages-list --as user\`. Use the authenticated user
+identity for group history and user-owned Docs, Sheets, Base, Wiki, Drive,
+Calendar, and task resources. If a bot-identity read cannot access a thread,
+retry the read with \`--as user\`.
+
+When the user asks you to learn from a Lark thread, read the full thread first,
+then follow the knowledge-distillation workflow. Use the matching lark-doc,
+lark-sheets, or lark-base skill for document, spreadsheet, or Base operations.
+
 `;
 
 export interface BuildOmpArgsOptions extends AgentRunOptions {

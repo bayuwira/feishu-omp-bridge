@@ -14,6 +14,8 @@ import { toolHeaderText } from './tool-render';
  */
 export function renderText(state: RunState): string {
   const parts: string[] = [];
+  const headline = runHeadline(state);
+  if (headline) parts.push(headline);
 
   if (state.activity) parts.push(`_⎋ ${state.activity.text}_`);
   if (state.todo) {
@@ -77,6 +79,12 @@ function renderUiContext(ui: UiState): string {
   }
   if (ui.editorText) lines.push(`- Editor content: ${ui.editorText.slice(0, 300)}`);
   return lines.length > 0 ? `> 🧩 OMP status\n${lines.join('\n')}` : '';
+}
+
+function runHeadline(state: RunState): string {
+  if (!state.taskTitle) return '';
+  const collaborators = state.collaborators ? `👥 ${state.collaborators} · ` : '';
+  return `${collaborators}🪽 **LARK:** ${state.taskTitle}`;
 }
 
 function truncate(value: string, max: number): string {

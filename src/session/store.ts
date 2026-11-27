@@ -14,6 +14,8 @@ export interface SessionEntry {
    * scope, undefined = follow global default. /new clears the whole entry,
    * so this resets to "follow global" when the user starts a new session. */
   idleTimeoutMinutes?: number;
+  /** Optional OMP model override for this Lark session scope. */
+  model?: string;
 }
 
 type SessionMap = Record<string, SessionEntry>;
@@ -34,22 +36,21 @@ export class SessionStore {
       this.data = {};
       for (const [chatId, entry] of Object.entries(raw)) {
         if (!entry || typeof entry.updatedAt !== 'number') continue;
-        // Drop entries without a `cwd`/`sessionId` pair *unless* there's
-        // some other persisted state worth keeping (e.g. an idle-timeout
-        // override). Resuming a session whose cwd we don't know about
-        // would make OMP resume fail, so resume keys still need
-        // the full pair; but a bare timeout override is fine on its own.
+        // Drop entries without a `cwd`/`sessionId` pair unless another
+        // per-scope preference is worth keeping.
         const sessionId = typeof entry.sessionId === 'string' ? entry.sessionId : undefined;
         const cwd = typeof entry.cwd === 'string' ? entry.cwd : undefined;
         const idleTimeoutMinutes =
           typeof entry.idleTimeoutMinutes === 'number' ? entry.idleTimeoutMinutes : undefined;
+        const model = typeof entry.model === 'string' && entry.model.trim() ? entry.model.trim() : undefined;
         const hasSession = sessionId !== undefined && cwd !== undefined;
-        if (!hasSession && idleTimeoutMinutes === undefined) continue;
+        if (!hasSession && idleTimeoutMinutes === undefined && model === undefined) continue;
         this.data[chatId] = {
           ...(sessionId !== undefined ? { sessionId } : {}),
           ...(cwd !== undefined ? { cwd } : {}),
           updatedAt: entry.updatedAt,
           ...(idleTimeoutMinutes !== undefined ? { idleTimeoutMinutes } : {}),
+          ...(model !== undefined ? { model } : {}),
         };
       }
     } catch (err) {
@@ -75,8 +76,8 @@ export class SessionStore {
   }
 
   set(chatId: string, sessionId: string, cwd: string): void {
-    // Preserve idleTimeoutMinutes across run starts — it's a per-scope
-    // preference, not per-run-instance state. /new (clear) wipes it.
+    // Preserve per-scope preferences across run starts. /new (clear) wipes
+    // the complete entry.
     const prev = this.data[chatId];
     this.data[chatId] = {
       sessionId,
@@ -85,6 +86,7 @@ export class SessionStore {
       ...(prev?.idleTimeoutMinutes !== undefined
         ? { idleTimeoutMinutes: prev.idleTimeoutMinutes }
         : {}),
+      ...(prev?.model !== undefined ? { model: prev.model } : {}),
     };
     this.schedulePersist();
   }
@@ -120,6 +122,27 @@ export class SessionStore {
     this.data[chatId] = { ...rest, updatedAt: Date.now() };
     this.schedulePersist();
     return true;
+  }
+
+  getModel(chatId: string): string | undefined {
+    return this.data[chatId]?.model;
+  }
+
+  setModel(chatId: string, model: string | undefined): void {
+    const prev = this.data[chatId];
+    if (model) {
+      this.data[chatId] = { ...(prev ?? { updatedAt: Date.now() }), model, updatedAt: Date.now() };
+      this.schedulePersist();
+      return;
+    }
+    if (!prev?.model) return;
+    const { model: _, ...rest } = prev;
+    if (!rest.sessionId && !rest.cwd && rest.idleTimeoutMinutes === undefined) {
+      delete this.data[chatId];
+    } else {
+      this.data[chatId] = { ...rest, updatedAt: Date.now() };
+    }
+    this.schedulePersist();
   }
 
   async flush(): Promise<void> {

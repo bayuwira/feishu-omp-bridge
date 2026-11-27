@@ -4,11 +4,11 @@ import type { ChatModeCache } from './chat-mode-cache';
 /**
  * Compute the **session scope** for a message.
  *
- *  - **p2p / group**: scope = `chatId`. Replies in regular groups thread the
- *    UI but share the chat's session (matches user expectation).
- *  - **topic group**: scope = `${chatId}:${threadId}` — each topic is an
- *    independent conversation with its own session / cwd / pending queue.
- *    Topic-group top-level messages (no threadId, rare) fall back to chatId.
+ *  - **p2p / group top level**: scope = `chatId`.
+ *  - **native group thread**: scope = `${chatId}:${threadId}` — each regular
+ *    or topic-group thread is an independent conversation with its own
+ *    session / cwd / pending queue.
+ *  - **p2p threads** remain scoped to the direct chat.
  *
  * Async because chat mode requires an API lookup (cached after first hit).
  * Callers typically await this once at intake/cardAction entry and pass
@@ -21,7 +21,7 @@ export async function scopeFor(
   cache: ChatModeCache,
 ): Promise<string> {
   const mode = await cache.resolve(channel, chatId);
-  if (mode === 'topic' && threadId) {
+  if (mode !== 'p2p' && threadId) {
     return `${chatId}:${threadId}`;
   }
   return chatId;

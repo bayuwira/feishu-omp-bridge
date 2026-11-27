@@ -32,6 +32,7 @@ import {
   isChatAllowed,
   isUserAllowed,
 } from '../config/schema';
+import { scopeForMessage } from './scope';
 import { resolveAppSecret } from '../config/secret-resolver';
 import { log, withTrace } from '../core/logger';
 import { MediaCache, type LocalAttachment } from '../media/cache';
@@ -370,9 +371,7 @@ async function intakeMessage(deps: IntakeDeps): Promise<void> {
   // Resolve scope (and underlying chat mode) once at intake — every
   // downstream consumer keys off these.
   const chatMode = await chatModeCache.resolve(channel, msg.chatId);
-  const scope = chatMode === 'topic' && msg.threadId
-    ? `${msg.chatId}:${msg.threadId}`
-    : msg.chatId;
+  const scope = await scopeForMessage(channel, msg, chatModeCache);
   log.info('intake', 'enter', {
     scope,
     chatType: msg.chatType,
@@ -577,7 +576,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     prompt,
     sessionId: resumeFrom,
     cwd,
-    model: getOmpModel(controls.cfg),
+    model: sessions.getModel(scope) ?? getOmpModel(controls.cfg),
     imagePaths,
     stopGraceMs: getAgentStopGraceMs(controls.cfg),
     hostTools: feishuHost.tools,
@@ -606,6 +605,10 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const filterForPrefs = (state: RunState): RunState => {
     if (getShowToolCalls(controls.cfg)) return state;
     return { ...state, blocks: state.blocks.filter((b) => b.kind !== 'tool') };
+  };
+  const runInitialState: RunState = {
+    ...initialState,
+    taskTitle: taskTitleFromMessage(lastMsg),
   };
 
   // Per-user-message reply windows. The whole run still flows through ONE
@@ -700,6 +703,8 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     elapsedMs: live.elapsedMs,
     activity: live.activity,
     todo: live.todo,
+    taskTitle: live.taskTitle,
+    collaborators: live.collaborators,
   });
 
   let window: StreamWindow | undefined;
@@ -746,7 +751,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
         log.fail('window', err, { step: 'rotate-finalize' });
       }
       log.info('window', 'rotated', { ageMs: Date.now() - windowOpenedAt });
-      window = openWindow(seg.replyTo, renderCard(initialState));
+      window = openWindow(seg.replyTo, renderCard(runInitialState));
     }
     try {
       const ctrl = await window.ctrl;
@@ -815,18 +820,28 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       // matching the pre-window streaming behavior. If the run ends before
       // anything was painted, finalizeWindow recalls it instead of surfacing
       // a "(no content)" card.
-      window = openWindow(lastMsg.messageId, renderCard(initialState));
-      await processAgentStream(handle, sessions, scope, cwd, idleTimeoutMs, flushView, uiHooks, finalizeWindow);
+      window = openWindow(lastMsg.messageId, renderCard(runInitialState));
+      await processAgentStream(
+        handle,
+        sessions,
+        scope,
+        cwd,
+        idleTimeoutMs,
+        flushView,
+        runInitialState,
+        uiHooks,
+        finalizeWindow,
+      );
       // Close the last window (no-op if the final follow-up boundary did).
       await finalizeWindow();
     } else {
       // text mode: drain the agent stream without sending anything during
       // the run, then post the final rendered text once as a plain markdown
       // (msg_type=post) message — no card, no streaming, no typewriter.
-      let finalState: RunState = initialState;
+      let finalState: RunState = runInitialState;
       await processAgentStream(handle, sessions, scope, cwd, idleTimeoutMs, async (_view, live) => {
         finalState = live;
-      }, uiHooks);
+      }, runInitialState, uiHooks);
       const body = renderText(filterForPrefs(finalState));
       if (body.trim()) {
         await channel.send(chatId, { markdown: body }, { replyTo: lastMsg.messageId, ...threadOpts });
@@ -861,14 +876,15 @@ async function processAgentStream(
   cwd: string,
   idleTimeoutMs: number | undefined,
   flush: (view: RunState, live: RunState) => Promise<void>,
+  initial: RunState,
   hooks?: AgentStreamHooks,
   onBoundary?: () => Promise<void>,
 ): Promise<void> {
   const startedAt = Date.now();
-  let state: RunState = { ...initialState, elapsedMs: 0 };
+  let state: RunState = { ...initial, elapsedMs: 0 };
   // Per-window render accumulation. Reset when a follow-up prompt is queued
   // so the follow-up's answer starts in a fresh window.
-  let view: RunState = { ...initialState, elapsedMs: 0 };
+  let view: RunState = { ...initial, elapsedMs: 0 };
 
   // Idle watchdog: OMP going silent for `idleTimeoutMs` is treated as
   // "presumed hung", we stop() and surface a timeout marker on the card.
@@ -933,7 +949,7 @@ async function processAgentStream(
       // follow-up turn). Finalize the current reply window and reset the
       // per-window view so this event starts the follow-up turn fresh.
       if (handle.pendingReplyTargets.length > 0) {
-        view = initialState;
+        view = { ...initial, elapsedMs: Date.now() - startedAt };
         await onBoundary?.();
       }
 
@@ -1026,6 +1042,14 @@ function expandedMessageContent(m: NormalizedMessage): string {
     ?.message?.content;
   if (typeof rawContent !== 'string') return m.content;
   return expandInteractiveCard(m.content, rawContent);
+}
+
+function taskTitleFromMessage(message: NormalizedMessage): string {
+  const content = expandedMessageContent(message)
+    .replace(/<at\b[^>]*>.*?<\/at>/gi, '')
+    .trim();
+  const firstLine = content.split(/\r?\n/, 1)[0]?.replace(/\s+/g, ' ').trim() || 'New request';
+  return firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine;
 }
 
 function buildPrompt(

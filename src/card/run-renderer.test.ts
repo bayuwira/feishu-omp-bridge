@@ -13,14 +13,16 @@ describe('Lark run observability', () => {
       name: 'write',
       input: { i: 'Adding English Lark surface regressions', path: 'src/card/run-renderer.test.ts' },
     });
-    state = { ...state, elapsedMs: 65_432 };
+    state = { ...state, elapsedMs: 65_432, taskTitle: 'Improve Lark session progress and recovery', collaborators: 2 };
 
     const rendered = JSON.stringify(renderCard(state));
+    expect(rendered).toContain('👥 2 · 🪽 **LARK:** Improve Lark session progress and recovery');
     expect(rendered).toContain('openai/gpt-5.6-sol');
     expect(rendered).toContain('1m 5s');
     expect(rendered).toContain('$0.0123');
     expect(rendered).toContain('⎋ Adding English Lark surface regressions');
     expect(renderText(state)).toContain('⎋ Adding English Lark surface regressions');
+    expect(renderText(state)).toContain('👥 2 · 🪽 **LARK:** Improve Lark session progress and recovery');
     expect(renderText(state)).toContain('openai/gpt-5.6-sol');
     expect(renderText(state)).toContain('1m 5s');
     expect(renderText(state)).toContain('$0.0123');

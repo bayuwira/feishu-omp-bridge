@@ -71,4 +71,33 @@ describe('run-state OMP UI integration', () => {
       costUsd: 0.015,
     });
   });
+
+  it('restores TODO phases and tracks active collaborators', () => {
+    const restored = reduce(initialState, {
+      type: 'system',
+      todoPhases: [{
+        name: 'Lark controls',
+        tasks: [
+          { content: 'Show model', status: 'completed' },
+          { content: 'Test callbacks', status: 'in_progress' },
+        ],
+      }],
+    });
+    const delegated = reduce(restored, {
+      type: 'tool_use',
+      id: 'task-1',
+      name: 'task',
+      input: { tasks: [{ task: 'A' }, { task: 'B' }] },
+    });
+    const completed = reduce(delegated, {
+      type: 'tool_result',
+      id: 'task-1',
+      output: 'done',
+      isError: false,
+    });
+
+    expect(restored.todo).toBe('Lark controls\n[x] Show model\n[>] Test callbacks');
+    expect(delegated.collaborators).toBe(2);
+    expect(completed.collaborators).toBeUndefined();
+  });
 });

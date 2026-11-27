@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import type { LarkChannel, NormalizedMessage } from '@larksuiteoapi/node-sdk';
 import type { AgentAdapter } from '../agent/types';
+import { listOmpModels, resolveOmpModel } from '../agent/omp/models';
 import type { ActiveRuns } from '../bot/active-runs';
 import {
   accountCurrentCard,
@@ -10,6 +11,11 @@ import {
   accountSuccessCard,
 } from '../card/account-cards';
 import { configCancelledCard, configFormCard, configSavedCard } from '../card/config-card';
+import {
+  modelFailureCard,
+  modelFormCard,
+  modelSavedCard,
+} from '../card/model-card';
 import { forgetManagedCard, sendManagedCard, updateManagedCard } from '../card/managed';
 import { helpCard, statusCard, workspacesCard } from '../card/templates';
 import type { AppConfig, MessageReplyMode, TenantBrand } from '../config/schema';
@@ -17,6 +23,8 @@ import {
   getAgentStopGraceMs,
   getMaxConcurrentRuns,
   getMessageReplyMode,
+  getOmpBinary,
+  getOmpModel,
   getRequireMentionInGroup,
   getRunIdleTimeoutMs,
   getShowToolCalls,
@@ -60,11 +68,10 @@ export interface CommandContext {
   channel: LarkChannel;
   msg: NormalizedMessage;
   /**
-   * Session scope string. For p2p / regular group it equals `msg.chatId`;
-   * for topic groups it's `${chatId}:${threadId}` (so each topic gets its
-   * own session / cwd / active-run). All handlers should read/write
-   * session / workspace / activeRuns through this — never through
-   * `msg.chatId` directly.
+   * Session scope string. Direct messages and group top-level messages use
+   * `msg.chatId`; native regular-group and topic-group threads use
+   * `${chatId}:${threadId}`. All handlers should read/write session,
+   * workspace, and active-run state through this scope.
    */
   scope: string;
   /** Resolved chat mode for `msg.chatId`. Used by /status to surface the
@@ -91,6 +98,7 @@ const handlers: Record<string, Handler> = {
   '/cd': handleCd,
   '/ws': handleWs,
   '/status': handleStatus,
+  '/model': handleModel,
   '/help': handleHelp,
   '/account': handleAccount,
   '/config': handleConfig,
@@ -351,8 +359,10 @@ async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
     agentName: ctx.agent.displayName,
     scope: ctx.scope,
     chatMode: ctx.chatMode,
+    threadScoped: ctx.chatMode !== 'p2p' && Boolean(ctx.msg.threadId),
+    model: ctx.sessions.getModel(ctx.scope) ?? getOmpModel(ctx.controls.cfg),
   });
-  await ctx.channel.send(ctx.msg.chatId, { card }, { replyTo: ctx.msg.messageId });
+  await sendManagedCard(ctx.channel, ctx.msg.chatId, card, ctx.msg.messageId);
 }
 
 async function handleStop(_args: string, ctx: CommandContext): Promise<void> {
@@ -667,6 +677,85 @@ async function handleDoctor(args: string, ctx: CommandContext): Promise<void> {
 async function handleHelp(_args: string, ctx: CommandContext): Promise<void> {
   const card = helpCard();
   await ctx.channel.send(ctx.msg.chatId, { card }, { replyTo: ctx.msg.messageId });
+}
+
+// ─── /model ───────────────────────────────────────────────────────────────
+
+async function handleModel(args: string, ctx: CommandContext): Promise<void> {
+  const input = args.trim();
+  if (!input) return showModelForm(ctx);
+  if (input === 'submit') {
+    return applyModel(String(ctx.formValue?.model ?? '').trim(), ctx);
+  }
+  if (input === 'cancel') return cancelModel(ctx);
+  return applyModel(input, ctx);
+}
+
+async function showModelForm(ctx: CommandContext): Promise<void> {
+  const override = ctx.sessions.getModel(ctx.scope);
+  let availableModels: string[];
+  try {
+    availableModels = await listOmpModels(getOmpBinary(ctx.controls.cfg));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to read the OMP model catalog';
+    await finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
+    return;
+  }
+  const card = modelFormCard({
+    currentModel: override ?? getOmpModel(ctx.controls.cfg),
+    scopeOverride: override !== undefined,
+    availableModels,
+  });
+  if (ctx.fromCardAction) {
+    await updateManagedCard(ctx.channel, ctx.msg.messageId, card);
+    return;
+  }
+  await sendManagedCard(ctx.channel, ctx.msg.chatId, card, ctx.msg.messageId);
+}
+
+async function applyModel(requested: string, ctx: CommandContext): Promise<void> {
+  if (!requested) {
+    return finishModelAction(ctx, modelFailureCard('Enter a model name or `default`.'), '❌ Enter a model name or `default`.');
+  }
+
+  let selected: string | undefined;
+  if (!/^(default|auto|inherit)$/i.test(requested)) {
+    try {
+      selected = await resolveOmpModel(getOmpBinary(ctx.controls.cfg), requested);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to resolve that model';
+      return finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
+    }
+  }
+
+  const interrupted = ctx.activeRuns.interrupt(ctx.scope);
+  ctx.sessions.setModel(ctx.scope, selected);
+  await ctx.sessions.flush();
+  const label = selected ?? 'OMP default';
+  const text = `✅ This Lark session will use \`${label}\` on its next turn.` +
+    (interrupted ? '\n\nThe active run was stopped. Send the next message to resume with this model.' : '');
+  await finishModelAction(ctx, modelSavedCard(selected, interrupted), text);
+}
+
+async function cancelModel(ctx: CommandContext): Promise<void> {
+  if (!ctx.fromCardAction) return;
+  await recallMessage(ctx, ctx.msg.messageId);
+  forgetManagedCard(ctx.msg.messageId);
+}
+
+async function finishModelAction(ctx: CommandContext, card: object, text: string): Promise<void> {
+  if (!ctx.fromCardAction) {
+    await reply(ctx, text);
+    return;
+  }
+  const messageId = ctx.msg.messageId;
+  void (async () => {
+    await new Promise((resolve) => setTimeout(resolve, FORM_SETTLE_MS));
+    await updateManagedCard(ctx.channel, messageId, card).catch((err) =>
+      log.warn('command', 'model-card-update-failed', { err: String(err) }),
+    );
+    forgetManagedCard(messageId);
+  })();
 }
 
 // ─── /account ─────────────────────────────────────────────────────────────

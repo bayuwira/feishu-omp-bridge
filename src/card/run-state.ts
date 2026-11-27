@@ -45,6 +45,8 @@ export interface RunState {
   elapsedMs?: number;
   activity?: { toolId: string; text: string };
   todo?: string;
+  taskTitle?: string;
+  collaborators?: number;
 }
 
 export const initialState: RunState = {
@@ -63,8 +65,15 @@ function closeStreamingText(blocks: Block[]): Block[] {
 
 export function reduce(state: RunState, evt: AgentEvent): RunState {
   switch (evt.type) {
-    case 'system':
-      return evt.model ? { ...state, model: evt.model } : state;
+    case 'system': {
+      const todo = evt.todoPhases?.length ? renderTodoPhases(evt.todoPhases) : state.todo;
+      if (!evt.model && todo === state.todo) return state;
+      return {
+        ...state,
+        ...(evt.model ? { model: evt.model } : {}),
+        ...(todo ? { todo } : {}),
+      };
+    }
 
     case 'usage':
       if (
@@ -118,12 +127,14 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
         status: 'running',
       };
       const intent = inputIntent(evt.input);
+      const collaborators = taskCollaborators(evt.name, evt.input);
       return {
         ...state,
         blocks: [...closeStreamingText(state.blocks), { kind: 'tool', tool }],
         reasoning: { ...state.reasoning, active: false },
         footer: 'tool_running',
         activity: intent ? { toolId: evt.id, text: intent } : undefined,
+        ...(collaborators !== undefined ? { collaborators } : {}),
       };
     }
 
@@ -148,6 +159,7 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
         blocks,
         activity: state.activity?.toolId === evt.id ? undefined : state.activity,
         todo: completedTool?.name.toLowerCase() === 'todo' && evt.output ? evt.output : state.todo,
+        collaborators: completedTool?.name.toLowerCase() === 'task' ? undefined : state.collaborators,
       };
     }
 
@@ -244,6 +256,24 @@ function inputIntent(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const intent = (input as Record<string, unknown>).i;
   return typeof intent === 'string' ? intent.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+}
+
+function taskCollaborators(name: string, input: unknown): number | undefined {
+  if (name.toLowerCase() !== 'task' || !input || typeof input !== 'object') return undefined;
+  const tasks = (input as Record<string, unknown>).tasks;
+  return Array.isArray(tasks) && tasks.length > 0 ? tasks.length : undefined;
+}
+
+function renderTodoPhases(phases: NonNullable<Extract<AgentEvent, { type: 'system' }>['todoPhases']>): string {
+  return phases
+    .map((phase) => {
+      const tasks = phase.tasks.map((task) => {
+        const marker = task.status === 'completed' ? '[x]' : task.status === 'in_progress' ? '[>]' : '[ ]';
+        return `${marker} ${task.content}`;
+      });
+      return [phase.name, ...tasks].join('\n');
+    })
+    .join('\n\n');
 }
 
 function noticeText(evt: Extract<AgentEvent, { type: 'ui_notice' }>): string {
