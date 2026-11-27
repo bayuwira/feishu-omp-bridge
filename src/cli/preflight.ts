@@ -8,11 +8,11 @@ const BOLD = '\x1b[1m';
 const RESET = '\x1b[0m';
 
 const MANUAL_INSTALL_HINT = [
-  '手动安装命令:',
+  'Manual installation:',
   `  ${BOLD}npm install -g @larksuite/cli${RESET}`,
   `  ${BOLD}lark-cli config bind --source lark-channel --identity bot-only${RESET}`,
   '',
-  '完整文档: https://github.com/larksuite/cli',
+  'Full documentation: https://github.com/larksuite/cli',
 ].join('\n');
 
 export interface PreFlightOptions {
@@ -33,12 +33,12 @@ async function checkLarkCli(opts: PreFlightOptions): Promise<void> {
   console.log(
     [
       '',
-      'ℹ️  lark-cli 未安装',
+      'ℹ️  lark-cli is not installed',
       '',
-      'lark-cli 是飞书的命令行工具,装上后 OMP 可以:',
-      '  • 主动发送交互卡片 / 表单',
-      '  • 查询日历、文档、待办、OKR、考勤',
-      '  • 200+ 飞书 API 命令',
+      'lark-cli gives OMP access to Lark tools:',
+      '  • Send interactive cards and forms',
+      '  • Query calendars, documents, tasks, OKRs, and attendance',
+      '  • Use 200+ Lark API commands',
       '',
     ].join('\n'),
   );
@@ -47,7 +47,7 @@ async function checkLarkCli(opts: PreFlightOptions): Promise<void> {
   // running headless typically don't expect a long network install to fire
   // under them. Print manual hint and continue startup.
   if (!process.stdin.isTTY) {
-    console.log(`(非交互模式,跳过自动安装)\n\n${MANUAL_INSTALL_HINT}\n`);
+    console.log(`(Non-interactive mode; skipping automatic installation)\n\n${MANUAL_INSTALL_HINT}\n`);
     return;
   }
 
@@ -66,7 +66,7 @@ async function checkLarkCli(opts: PreFlightOptions): Promise<void> {
     if (installResult.output.trim()) {
       console.error(installResult.output);
     }
-    p.outro('lark-cli 安装未完成');
+    p.outro('lark-cli installation did not complete');
     printInstallFailedWarning();
     return;
   }
@@ -85,9 +85,9 @@ async function checkLarkCli(opts: PreFlightOptions): Promise<void> {
     if (bindResult.output.trim()) {
       console.log(bindResult.output);
     }
-    p.outro('lark-cli 已装,但自动 bind 失败');
+    p.outro('lark-cli is installed, but automatic binding failed');
     console.log(
-      `请手动执行:\n  ${BOLD}lark-cli config bind --source lark-channel --identity bot-only${RESET}\n`,
+      `Run this command manually:\n  ${BOLD}lark-cli config bind --source lark-channel --identity bot-only${RESET}\n`,
     );
     return;
   }
@@ -100,19 +100,19 @@ function printInstallFailedWarning(): void {
     [
       '',
       `${BOLD}╔════════════════════════════════════════════════════════════════╗${RESET}`,
-      `${BOLD}║  ⚠️  lark-cli 自动安装失败                                     ║${RESET}`,
+      `${BOLD}║  ⚠️  lark-cli automatic installation failed                    ║${RESET}`,
       `${BOLD}╚════════════════════════════════════════════════════════════════╝${RESET}`,
       '',
-      '原因可能是:网络不通 / npm 全局安装无权限 / registry 异常',
+      'Possible causes: network failure, global npm permissions, or registry failure.',
       '',
-      'Bridge 仍会继续启动,但 OMP 中的飞书工具调用会受限。',
-      '请手动执行:',
+      'The bridge will continue, but OMP Lark tools will be limited.',
+      'Run these commands manually:',
       '',
       `  ${BOLD}npm install -g @larksuite/cli${RESET}`,
       `  ${BOLD}lark-cli config bind --source lark-channel --identity bot-only${RESET}`,
       '',
-      '完整文档: https://github.com/larksuite/cli',
-      '装完之后无需重启 bridge(它只在启动时检测一次)。',
+      'Full documentation: https://github.com/larksuite/cli',
+      'You do not need to restart the bridge after installation.',
       '',
     ].join('\n'),
   );

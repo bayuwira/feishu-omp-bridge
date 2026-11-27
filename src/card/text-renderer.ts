@@ -1,4 +1,5 @@
 import type { Block, RunState, ToolEntry, UiState } from './run-state';
+import { runMetaText } from './run-meta';
 import { toolHeaderText } from './tool-render';
 
 /**
@@ -13,6 +14,11 @@ import { toolHeaderText } from './tool-render';
  */
 export function renderText(state: RunState): string {
   const parts: string[] = [];
+
+  if (state.activity) parts.push(`_⎋ ${state.activity.text}_`);
+  if (state.todo) {
+    parts.push(`> 📋 **Plan / TODO**\n>\n> ${truncate(state.todo, 1200).replace(/\n/g, '\n> ')}`);
+  }
 
   const ui = renderUiContext(state.ui);
   if (ui) parts.push(ui);
@@ -31,6 +37,9 @@ export function renderText(state: RunState): string {
   } else if (state.terminal === 'running' && state.footer) {
     parts.push(footerLine(state.footer));
   }
+
+  const meta = runMetaText(state);
+  if (meta) parts.push(meta);
 
   return parts.join('\n\n');
 }
@@ -68,4 +77,8 @@ function renderUiContext(ui: UiState): string {
   }
   if (ui.editorText) lines.push(`- Editor content: ${ui.editorText.slice(0, 300)}`);
   return lines.length > 0 ? `> 🧩 OMP status\n${lines.join('\n')}` : '';
+}
+
+function truncate(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
 }

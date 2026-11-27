@@ -9,6 +9,9 @@ import {
 } from './account-cards';
 import { configCancelledCard, configFormCard, configSavedCard } from './config-card';
 import { renderOmpUiRequestCard, renderOmpUiResultCard } from './omp-ui';
+import { renderCard } from './run-renderer';
+import { initialState, markInterrupted } from './run-state';
+import { renderText } from './text-renderer';
 import { helpCard, statusCard, workspacesCard } from './templates';
 
 const HAN_CHARACTERS = /[\u3400-\u9fff]/u;
@@ -48,10 +51,13 @@ describe('English Lark surfaces', () => {
       configCancelledCard(),
       renderOmpUiRequestCard({ id: 'ui-1', method: 'confirm', title: 'Continue?', message: 'Proceed?' }),
       renderOmpUiResultCard('Continue?', 'submitted'),
+      renderCard(markInterrupted(initialState)),
     ];
 
     for (const card of cards) {
       expect(JSON.stringify(card)).not.toMatch(HAN_CHARACTERS);
     }
+
+    expect(renderText(markInterrupted(initialState))).not.toMatch(HAN_CHARACTERS);
   });
 });

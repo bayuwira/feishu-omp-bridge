@@ -145,12 +145,12 @@ function formatStdout(
       const bot = fields.bot ?? '-';
       const appId = fields.appId ? ` (${fields.appId})` : '';
       const agent = fields.agent ?? '-';
-      const proc = fields.procId ? `  进程: ${fields.procId}` : '';
-      return `✓ 已连接  bot: ${bot}${appId}  agent: ${agent}${proc}`;
+      const proc = fields.procId ? `  process: ${fields.procId}` : '';
+      return `✓ Connected  bot: ${bot}${appId}  agent: ${agent}${proc}`;
     }
-    if (event === 'reconnecting') return '↻ 正在重连…';
-    if (event === 'reconnected') return '✓ 已重连';
-    if (event === 'fail') return `✗ WS 错误: ${fields.err ?? ''}`;
+    if (event === 'reconnecting') return '↻ Reconnecting…';
+    if (event === 'reconnected') return '✓ Reconnected';
+    if (event === 'fail') return `✗ WS error: ${fields.err ?? ''}`;
   }
   if (phase === 'intake' && event === 'enter') {
     const c = ctx.chatId ? ctx.chatId.slice(-6) : '-';

@@ -48,4 +48,27 @@ describe('run-state OMP UI integration', () => {
     expect(updated.blocks[0]).toMatchObject({ kind: 'tool', tool: { output: 'working', status: 'running' } });
     expect(done.blocks[0]).toMatchObject({ kind: 'tool', tool: { output: 'done', status: 'done' } });
   });
+
+  it('tracks the active model and cumulative usage', () => {
+    const withModel = reduce(initialState, { type: 'system', model: 'openai/gpt-5.6-sol' });
+    const firstTurn = reduce(withModel, {
+      type: 'usage',
+      inputTokens: 100,
+      outputTokens: 25,
+      costUsd: 0.01,
+    });
+    const secondTurn = reduce(firstTurn, {
+      type: 'usage',
+      inputTokens: 40,
+      outputTokens: 10,
+      costUsd: 0.005,
+    });
+
+    expect(secondTurn.model).toBe('openai/gpt-5.6-sol');
+    expect(secondTurn.usage).toEqual({
+      inputTokens: 140,
+      outputTokens: 35,
+      costUsd: 0.015,
+    });
+  });
 });

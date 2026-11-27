@@ -24,6 +24,12 @@ export interface UiState {
 export type FooterStatus = 'thinking' | 'tool_running' | 'streaming' | 'waiting_input' | null;
 export type Terminal = 'running' | 'done' | 'interrupted' | 'error' | 'idle_timeout';
 
+export interface RunUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+}
+
 export interface RunState {
   blocks: Block[];
   reasoning: { content: string; active: boolean };
@@ -34,6 +40,11 @@ export interface RunState {
   /** Set when terminal === 'idle_timeout' — how long OMP was idle before
    * the watchdog gave up (so the message can say "N 分钟无响应"). */
   idleTimeoutMinutes?: number;
+  model?: string;
+  usage?: RunUsage;
+  elapsedMs?: number;
+  activity?: { toolId: string; text: string };
+  todo?: string;
 }
 
 export const initialState: RunState = {
@@ -52,6 +63,26 @@ function closeStreamingText(blocks: Block[]): Block[] {
 
 export function reduce(state: RunState, evt: AgentEvent): RunState {
   switch (evt.type) {
+    case 'system':
+      return evt.model ? { ...state, model: evt.model } : state;
+
+    case 'usage':
+      if (
+        evt.inputTokens === undefined &&
+        evt.outputTokens === undefined &&
+        evt.costUsd === undefined
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        usage: {
+          inputTokens: sumMetric(state.usage?.inputTokens, evt.inputTokens),
+          outputTokens: sumMetric(state.usage?.outputTokens, evt.outputTokens),
+          costUsd: sumMetric(state.usage?.costUsd, evt.costUsd),
+        },
+      };
+
     case 'text': {
       const last = state.blocks[state.blocks.length - 1];
       if (last && last.kind === 'text' && last.streaming) {
@@ -86,15 +117,21 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
         input: evt.input,
         status: 'running',
       };
+      const intent = inputIntent(evt.input);
       return {
         ...state,
         blocks: [...closeStreamingText(state.blocks), { kind: 'tool', tool }],
         reasoning: { ...state.reasoning, active: false },
         footer: 'tool_running',
+        activity: intent ? { toolId: evt.id, text: intent } : undefined,
       };
     }
 
     case 'tool_result': {
+      const completedTool = state.blocks.find(
+        (block): block is Extract<Block, { kind: 'tool' }> =>
+          block.kind === 'tool' && block.tool.id === evt.id,
+      )?.tool;
       const blocks = state.blocks.map((b) => {
         if (b.kind !== 'tool' || b.tool.id !== evt.id) return b;
         return {
@@ -106,7 +143,12 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
           },
         };
       });
-      return { ...state, blocks };
+      return {
+        ...state,
+        blocks,
+        activity: state.activity?.toolId === evt.id ? undefined : state.activity,
+        todo: completedTool?.name.toLowerCase() === 'todo' && evt.output ? evt.output : state.todo,
+      };
     }
 
     case 'tool_update': {
@@ -191,6 +233,17 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
     default:
       return state;
   }
+}
+
+function sumMetric(current: number | undefined, next: number | undefined): number | undefined {
+  if (current === undefined && next === undefined) return undefined;
+  return (current ?? 0) + (next ?? 0);
+}
+
+function inputIntent(input: unknown): string {
+  if (!input || typeof input !== 'object') return '';
+  const intent = (input as Record<string, unknown>).i;
+  return typeof intent === 'string' ? intent.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
 }
 
 function noticeText(evt: Extract<AgentEvent, { type: 'ui_notice' }>): string {

@@ -10,10 +10,10 @@ import { readAndPrune, resolveTarget, isAlive } from '../../runtime/registry';
 export function runPs(): void {
   const live = readAndPrune();
   if (live.length === 0) {
-    console.log('当前没有 bot 在运行。');
+    console.log('No bots are running.');
     return;
   }
-  console.log(`# 当前共 ${live.length} 个 bot 在运行\n`);
+  console.log(`# ${live.length} bot(s) running\n`);
   const rows = live.map((e, idx) => {
     const ago = formatAgo(Date.now() - new Date(e.startedAt).getTime());
     const app = e.botName ? `${e.botName} (${e.appId})` : e.appId;
@@ -26,26 +26,26 @@ export function runPs(): void {
       version: e.version,
     };
   });
-  const headers = { idx: '#', id: 'ID', pid: 'PID', app: 'Bot', started: '启动', version: '版本' };
+  const headers = { idx: '#', id: 'ID', pid: 'PID', app: 'Bot', started: 'Started', version: 'Version' };
   printTable([headers, ...rows]);
 }
 
 export async function runKillCli(target: string | undefined): Promise<void> {
   if (!target) {
-    console.error('用法: feishu-omp-bridge kill <bot id 或序号>');
+    console.error('Usage: feishu-omp-bridge kill <bot id or number>');
     process.exit(1);
   }
   const entry = resolveTarget(target);
   if (!entry) {
-    console.error(`✗ 没找到匹配的 bot:${target}`);
-    console.error('  用 `feishu-omp-bridge ps` 看可选目标。');
+    console.error(`✗ No matching bot: ${target}`);
+    console.error('  Run `feishu-omp-bridge ps` to list available bots.');
     process.exit(1);
   }
-  console.log(`正在关闭 bot ${entry.id}…`);
+  console.log(`Stopping bot ${entry.id}…`);
   try {
     process.kill(entry.pid, 'SIGTERM');
   } catch (err) {
-    console.error(`✗ 关闭失败:${(err as Error).message}`);
+    console.error(`✗ Stop failed: ${(err as Error).message}`);
     process.exit(1);
   }
   // Poll for up to 2s; SIGKILL as last resort. 100ms poll keeps the wait
@@ -53,25 +53,25 @@ export async function runKillCli(target: string | undefined): Promise<void> {
   const deadline = Date.now() + 2000;
   while (Date.now() < deadline) {
     if (!isAlive(entry.pid)) {
-      console.log(`✓ 已关闭 bot ${entry.id}。`);
+      console.log(`✓ Stopped bot ${entry.id}.`);
       return;
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  console.warn('⚠️ 2 秒内没退出,强制关闭。');
+  console.warn('⚠️ Bot did not exit within 2 seconds; forcing shutdown.');
   try {
     process.kill(entry.pid, 'SIGKILL');
   } catch (err) {
-    console.error(`✗ 强制关闭失败:${(err as Error).message}`);
+    console.error(`✗ Forced shutdown failed: ${(err as Error).message}`);
     process.exit(1);
   }
 }
 
 function formatAgo(ms: number): string {
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s 前`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m 前`;
-  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h 前`;
-  return `${Math.floor(ms / 86_400_000)}d 前`;
+  if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
+  return `${Math.floor(ms / 86_400_000)}d ago`;
 }
 
 /** Minimal fixed-width table. Header row is index 0. */

@@ -26,9 +26,9 @@ function requireAdapter(cmdName: string): ServiceAdapter {
   const adapter = getServiceAdapter();
   if (!adapter) {
     console.error(
-      `${cmdName}: 当前系统不支持后台运行。`,
+      `${cmdName}: Background services are not supported on this system.`,
     );
-    console.error('  目前支持: macOS (launchd) / Linux (systemd) / Windows (Task Scheduler)');
+    console.error('  Supported systems: macOS (launchd), Linux (systemd), Windows (Task Scheduler)');
     process.exit(1);
   }
   return adapter;
@@ -59,37 +59,37 @@ function formatServiceStderr(stderr: string): string {
 }
 
 /**
- * Map common failure patterns to Chinese-language hints. Falls through
- * to the raw stderr (with platform-specific noise stripped) so power
- * users can still see the underlying problem.
+ * Map common failure patterns to actionable hints. Falls through to the raw
+ * stderr (with platform-specific noise stripped) so power users can still see
+ * the underlying problem.
  */
 function printServiceFailure(verb: 'started' | 'restarted', stderr: string): void {
   const cleaned = formatServiceStderr(stderr);
-  const action = verb === 'started' ? '启动' : '重启';
+  const action = verb === 'started' ? 'start' : 'restart';
 
   if (/bootstrap failed.*input\/output error/i.test(cleaned)) {
-    console.error(`✗ bot ${action}失败。`);
+    console.error(`✗ Bot ${action} failed.`);
     console.error('');
-    console.error('最常见原因:旧的 bot 实例还在收尾。请试以下任一种:');
-    console.error('  1. 稍等几秒,重新运行 `start`');
-    console.error('  2. 或彻底清除注册再启动:');
+    console.error('The previous bot instance may still be shutting down. Try one of these:');
+    console.error('  1. Wait a few seconds, then run `start` again');
+    console.error('  2. Or clear the service registration and start again:');
     console.error('       unregister');
     console.error('       start');
     console.error('');
-    console.error('原始错误:');
+    console.error('Original error:');
     console.error(`  ${cleaned}`);
     return;
   }
 
-  console.error(`✗ bot ${action}失败:`);
+  console.error(`✗ Bot ${action} failed:`);
   console.error(cleaned);
 }
 
 async function ensureBridgeConfigured(configPath?: string): Promise<void> {
   const cfg = await loadConfig(configPath);
   if (!isComplete(cfg)) {
-    console.error('bot 还没配置 app 凭据。');
-    console.error('请先运行 `run` 完成首次扫码向导,再回来 `start`。');
+    console.error('Bot app credentials are not configured.');
+    console.error('Run `run` to complete the registration wizard, then run `start` again.');
     process.exit(1);
   }
 }
@@ -138,21 +138,21 @@ async function reportConnectAfter(
     process.exit(1);
   }
 
-  const action = verb === 'started' ? '正在等待 bot 连接...' : '正在等待 bot 重新连接...';
+  const action = verb === 'started' ? 'Waiting for bot connection...' : 'Waiting for bot reconnection...';
   console.log(action);
 
   const entry = await waitForServiceConnect(beforePids);
   if (entry) {
     const agent = new OmpAdapter();
-    const verbZh = verb === 'started' ? '已启动' : '已重启';
+    const completed = verb === 'started' ? 'Started' : 'Restarted';
     console.log(
-      `✓ ${verbZh}  bot: ${entry.botName} (${entry.appId})  agent: ${agent.displayName} (${agent.id})  进程: ${entry.id}`,
+      `✓ ${completed}  bot: ${entry.botName} (${entry.appId})  agent: ${agent.displayName} (${agent.id})  process: ${entry.id}`,
     );
     return;
   }
-  console.warn(`⚠ 已下发指令,但 30 秒内未观察到 bot 连接成功 (${verb})。`);
-  console.warn(`  查看日志: tail -f ${daemonStderrPath()}`);
-  console.warn(`              tail -f ${daemonStdoutPath()}`);
+  console.warn(`⚠ Command issued, but the bot did not connect within 30 seconds (${verb}).`);
+  console.warn(`  View logs: tail -f ${daemonStderrPath()}`);
+  console.warn(`             tail -f ${daemonStdoutPath()}`);
 }
 
 /**
@@ -176,18 +176,18 @@ export async function runServiceStart(opts: ServiceStartOptions = {}): Promise<v
 
   // If already running, stop first so start operations don't race.
   if (adapter.isRunning()) {
-    console.log('检测到旧 bot 实例,先停掉再重启...');
+    console.log('Found an existing bot instance; stopping it before restart...');
     const r = await adapter.stop();
     if (!r.ok) {
-      console.warn(`⚠ 停止旧实例时有警告(继续重启):\n${formatServiceStderr(r.stderr)}`);
+      console.warn(`⚠ Warning while stopping the previous instance; continuing restart:\n${formatServiceStderr(r.stderr)}`);
     }
     // Stop is async at the OS level (especially launchd) — wait until it
     // really takes effect before start, otherwise some platforms refuse.
     const ok = await adapter.waitUntilStopped();
     if (!ok) {
-      console.error('✗ 旧 bot 实例没有完全停止。请稍后重试,或:');
-      console.error('  unregister  # 强制清除注册');
-      console.error('  start       # 再次启动');
+      console.error('✗ The previous bot instance did not stop completely. Try again later, or run:');
+      console.error('  unregister  # Remove the service registration');
+      console.error('  start       # Start it again');
       process.exit(1);
     }
   }
@@ -208,11 +208,11 @@ export async function runServiceStart(opts: ServiceStartOptions = {}): Promise<v
 export async function runServiceStop(): Promise<void> {
   const adapter = requireAdapter('stop');
   if (!adapter.fileExists()) {
-    console.log('bot 还没在后台运行过,无需停止。');
+    console.log('The bot has never run as a background service; nothing to stop.');
     return;
   }
   if (!adapter.isRunning()) {
-    console.log('bot 当前没在后台运行。');
+    console.log('The bot is not running in the background.');
     return;
   }
 
@@ -223,15 +223,15 @@ export async function runServiceStop(): Promise<void> {
 
   const r = await adapter.stopAndDisableAutostart();
   if (!r.ok) {
-    console.error(`✗ 停止失败:\n${formatServiceStderr(r.stderr)}`);
+    console.error(`✗ Stop failed:\n${formatServiceStderr(r.stderr)}`);
     process.exit(1);
   }
   if (entry) {
-    console.log(`✓ bot ${entry.botName} (${entry.appId}) 已停止运行`);
+    console.log(`✓ Bot ${entry.botName} (${entry.appId}) stopped`);
   } else {
-    console.log('✓ bot 已停止运行');
+    console.log('✓ Bot stopped');
   }
-  console.log('  通过 `start` 可再次重启');
+  console.log('  Run `start` to start it again');
 }
 
 /**
@@ -243,7 +243,7 @@ export async function runServiceStop(): Promise<void> {
 export async function runServiceRestart(): Promise<void> {
   const adapter = requireAdapter('restart');
   if (!adapter.fileExists()) {
-    console.error('bot 还没在后台运行过。请先运行 `start` 启动。');
+    console.error('The bot has never run as a background service. Run `start` first.');
     process.exit(1);
   }
   if (adapter.isRunning()) {
@@ -257,13 +257,13 @@ export async function runServiceRestart(): Promise<void> {
 export async function runServiceStatus(): Promise<void> {
   const adapter = requireAdapter('status');
   if (!adapter.fileExists()) {
-    console.log('bot 当前没在后台运行(从未启动过)');
-    console.log('  通过 `start` 启动 bot');
+    console.log('The bot is not running in the background (it has never been started).');
+    console.log('  Run `start` to start the bot');
     return;
   }
   if (!adapter.isRunning()) {
-    console.log('bot 当前没在后台运行');
-    console.log('  通过 `start` 重新启动');
+    console.log('The bot is not running in the background');
+    console.log('  Run `start` to start it again');
     return;
   }
 
@@ -272,16 +272,16 @@ export async function runServiceStatus(): Promise<void> {
   const { pid, lastExit } = adapter.parseStatus(adapter.describeStatus());
 
   if (entry) {
-    console.log(`✓ bot ${entry.botName} (${entry.appId}) 正在后台运行`);
+    console.log(`✓ Bot ${entry.botName} (${entry.appId}) is running in the background`);
   } else {
-    console.log('✓ bot 正在后台运行');
+    console.log('✓ Bot is running in the background');
   }
-  if (pid) console.log(`  进程 ID: ${pid}`);
-  console.log('  日志:');
+  if (pid) console.log(`  Process ID: ${pid}`);
+  console.log('  Logs:');
   console.log(`    ${daemonStdoutPath()}`);
   console.log(`    ${daemonStderrPath()}`);
   // -1 is launchd's "no meaningful exit recorded" marker; hide it.
-  if (lastExit && lastExit !== '-1') console.log(`  上次退出码: ${lastExit}`);
+  if (lastExit && lastExit !== '-1') console.log(`  Last exit code: ${lastExit}`);
 }
 
 /**
@@ -294,18 +294,18 @@ export async function runServiceStatus(): Promise<void> {
 export async function runServiceUnregister(): Promise<void> {
   const adapter = requireAdapter('unregister');
   if (!adapter.fileExists()) {
-    console.log('bot 还没在后台运行过,无需清理。');
+    console.log('The bot has never run as a background service; nothing to remove.');
     return;
   }
   if (adapter.isRunning()) {
     const r = await adapter.stopAndDisableAutostart();
     if (!r.ok) {
-      console.warn(`⚠ 停止 bot 时有警告(继续清理):\n${formatServiceStderr(r.stderr)}`);
+      console.warn(`⚠ Warning while stopping the bot; continuing cleanup:\n${formatServiceStderr(r.stderr)}`);
     } else {
-      console.log('✓ 已停止 bot');
+      console.log('✓ Stopped bot');
     }
   }
   await adapter.deleteFile();
-  console.log('✓ 已清除后台运行注册');
-  console.log('  (配置 / 日志 / 会话保留在 ~/.feishu-omp-bridge/)');
+  console.log('✓ Removed background service registration');
+  console.log('  (Configuration, logs, and sessions remain in ~/.feishu-omp-bridge/)');
 }

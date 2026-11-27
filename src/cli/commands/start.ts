@@ -78,7 +78,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
     // Fresh credentials from the wizard arrive as a plaintext secret;
     // immediately encrypt before persisting so disk never holds the raw value.
     cfg = await persistEncrypted(fresh, configPath);
-    console.log(`配置已保存到 ${configPath}\n`);
+    console.log(`Configuration saved to ${configPath}\n`);
   }
 
   await preFlightChecks({ skipCheckLarkCli: opts.skipCheckLarkCli });
@@ -90,7 +90,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
     tools: getOmpTools(cfg),
   });
   if (!(await agent.isAvailable())) {
-    console.error('✗ 未找到 omp CLI。请先安装并完成 Oh My Pi 配置：');
+    console.error('✗ OMP CLI was not found. Install and configure Oh My Pi first:');
     console.error('  omp');
     process.exit(1);
   }
@@ -110,7 +110,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
   if (conflicts.length > 0) {
     const proceed = await resolveConflict(cfg, conflicts);
     if (!proceed) {
-      console.log('已取消启动。');
+      console.log('Startup cancelled.');
       process.exit(0);
     }
   }
@@ -136,7 +136,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
   const stop = async (sig: string): Promise<void> => {
     if (stopping) return;
     stopping = true;
-    console.log(`\n收到 ${sig}，正在关闭...`);
+    console.log(`\nReceived ${sig}; shutting down...`);
     try {
       await bridge.disconnect();
     } catch (err) {
@@ -195,7 +195,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
         }).catch((err) =>
           log.warn('registry', 'update-failed', { err: String(err) }),
         );
-        console.log('✓ 已用新凭据重连');
+        console.log('✓ Reconnected with new credentials');
       } finally {
         restarting = false;
       }
@@ -206,7 +206,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
 
   // Backfill the bot's display name into the registry once WS handshake is
   // done — future starts conflicting on this app can show it in the prompt
-  // ("bot 尼莫 (cli_xxx)") instead of just a short id.
+  // ("bot Nemo (cli_xxx)") instead of just a short id.
   const botName = bridge.channel.botIdentity?.name;
   if (botName) {
     await updateEntry(entry.id, { botName }).catch((err) =>
@@ -240,19 +240,20 @@ async function resolveConflict(
   conflicts: ProcessEntry[],
 ): Promise<boolean> {
   console.log(
-    `⚠️  检测到这个飞书应用已经有 ${conflicts.length} 个 bot 正在运行:`,
+    `⚠️  ${conflicts.length} bot instance(s) are already running for this Lark app:`,
   );
   for (const e of conflicts) {
     const ago = formatAgo(Date.now() - new Date(e.startedAt).getTime());
-    // botName 只在 WS 连上后才回填,刚启动 / 连接失败的旧 entry 可能没有。
+    // botName is populated after the WS connection succeeds; a new or failed
+    // process may not have one yet.
     const label = e.botName ? `bot ${e.botName} (${e.appId})` : `bot ${e.appId}`;
-    console.log(`   - ${label},进程 ${e.id},${ago}启动`);
+    console.log(`   - ${label}, process ${e.id}, started ${ago}`);
   }
   console.log('');
 
   if (!process.stdin.isTTY) {
     console.warn(
-      '⚠️  当前不是交互式启动,已自动取消。如需替换,先用 `kill <bot id>` 关掉旧的。\n',
+      '⚠️  Non-interactive startup was cancelled. Run `kill <bot id>` before replacing an existing bot.\n',
     );
     return false;
   }
@@ -260,8 +261,8 @@ async function resolveConflict(
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask = (q: string): Promise<string> => new Promise((resolve) => rl.question(q, resolve));
   try {
-    const verb = conflicts.length > 1 ? '它们' : '那个';
-    const answer = (await ask(`继续启动会先关掉${verb},是否继续? [y/N]: `))
+    const target = conflicts.length > 1 ? 'them' : 'it';
+    const answer = (await ask(`Continuing will stop ${target}. Continue? [y/N]: `))
       .trim()
       .toLowerCase();
     if (answer !== 'y' && answer !== 'yes') {
@@ -270,9 +271,9 @@ async function resolveConflict(
     for (const e of conflicts) {
       try {
         process.kill(e.pid, 'SIGTERM');
-        console.log(`✓ 已关掉 bot ${e.id}`);
+        console.log(`✓ Stopped bot ${e.id}`);
       } catch (err) {
-        console.warn(`✗ 关掉 bot ${e.id} 失败:${(err as Error).message}`);
+        console.warn(`✗ Failed to stop bot ${e.id}: ${(err as Error).message}`);
       }
     }
     // Brief wait so targets unregister themselves before we register on top.
@@ -284,10 +285,10 @@ async function resolveConflict(
 }
 
 function formatAgo(ms: number): string {
-  if (ms < 60_000) return `${Math.floor(ms / 1000)} 秒前`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} 分钟前`;
-  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)} 小时前`;
-  return `${Math.floor(ms / 86_400_000)} 天前`;
+  if (ms < 60_000) return `${Math.floor(ms / 1000)} seconds ago`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} minutes ago`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)} hours ago`;
+  return `${Math.floor(ms / 86_400_000)} days ago`;
 }
 
 /**
@@ -314,7 +315,7 @@ async function maybeMigratePlaintextSecret(
       );
       await setSecret(secretKeyForApp(cfg.accounts.app.id), s);
       await saveConfig(next, configPath);
-      console.log('🔒 已把 App Secret 加密迁移到 ~/.feishu-omp-bridge/secrets.enc');
+      console.log('🔒 Moved App Secret to encrypted storage at ~/.feishu-omp-bridge/secrets.enc');
       return next;
     } catch (err) {
       log.warn('config', 'migrate-encrypted-failed', {
@@ -344,7 +345,7 @@ async function maybeMigratePlaintextSecret(
         cfg.preferences,
       );
       await saveConfig(next, configPath);
-      console.log('🔒 已把 secrets provider 切到 wrapper 形态');
+      console.log('🔒 Updated the secrets provider to use the wrapper');
       return next;
     }
   } catch (err) {

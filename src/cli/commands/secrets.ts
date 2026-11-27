@@ -74,26 +74,26 @@ export async function runSecretsGet(): Promise<void> {
 
 export async function runSecretsSet(appId: string | undefined): Promise<void> {
   if (!appId) {
-    console.error('用法: feishu-omp-bridge secrets set --app-id <id>');
+    console.error('Usage: feishu-omp-bridge secrets set --app-id <id>');
     process.exit(1);
   }
   const id = `app-${appId}`;
-  const plaintext = await promptPassword(`输入 ${appId} 的 App Secret: `);
+  const plaintext = await promptPassword(`Enter the App Secret for ${appId}: `);
   if (!plaintext) {
-    console.error('✗ 取消(secret 为空)');
+    console.error('✗ Cancelled (secret is empty)');
     process.exit(1);
   }
   await setSecret(id, plaintext);
-  console.log(`✓ 已加密存到 ~/.feishu-omp-bridge/secrets.enc`);
+  console.log('✓ Encrypted secret saved to ~/.feishu-omp-bridge/secrets.enc');
 }
 
 export async function runSecretsList(): Promise<void> {
   const ids = await listSecretIds();
   if (ids.length === 0) {
-    console.log('当前没有加密存储的 secret。');
+    console.log('No encrypted secrets are stored.');
     return;
   }
-  console.log(`# 当前共 ${ids.length} 个 secret 在加密存储里\n`);
+  console.log(`# ${ids.length} encrypted secret(s) stored\n`);
   for (const id of ids) {
     console.log(`  - ${id}`);
   }
@@ -101,16 +101,16 @@ export async function runSecretsList(): Promise<void> {
 
 export async function runSecretsRemove(appId: string | undefined): Promise<void> {
   if (!appId) {
-    console.error('用法: feishu-omp-bridge secrets remove --app-id <id>');
+    console.error('Usage: feishu-omp-bridge secrets remove --app-id <id>');
     process.exit(1);
   }
   const id = `app-${appId}`;
   const removed = await removeSecret(id);
   if (!removed) {
-    console.error(`✗ 没找到 secret: ${id}`);
+    console.error(`✗ Secret not found: ${id}`);
     process.exit(1);
   }
-  console.log(`✓ 已删除 ${id}`);
+  console.log(`✓ Removed ${id}`);
 }
 
 // ────────────────────────────────────────────────────────────

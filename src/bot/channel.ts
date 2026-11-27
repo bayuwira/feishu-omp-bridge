@@ -695,6 +695,11 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     ui: live.ui,
     errorMsg: live.errorMsg,
     idleTimeoutMinutes: live.idleTimeoutMinutes,
+    model: live.model,
+    usage: live.usage,
+    elapsedMs: live.elapsedMs,
+    activity: live.activity,
+    todo: live.todo,
   });
 
   let window: StreamWindow | undefined;
@@ -859,10 +864,11 @@ async function processAgentStream(
   hooks?: AgentStreamHooks,
   onBoundary?: () => Promise<void>,
 ): Promise<void> {
-  let state: RunState = initialState;
+  const startedAt = Date.now();
+  let state: RunState = { ...initialState, elapsedMs: 0 };
   // Per-window render accumulation. Reset when a follow-up prompt is queued
   // so the follow-up's answer starts in a fresh window.
-  let view: RunState = initialState;
+  let view: RunState = { ...initialState, elapsedMs: 0 };
 
   // Idle watchdog: OMP going silent for `idleTimeoutMs` is treated as
   // "presumed hung", we stop() and surface a timeout marker on the card.
@@ -931,19 +937,13 @@ async function processAgentStream(
         await onBoundary?.();
       }
 
-      if (evt.type === 'system') {
-        if (evt.sessionId) {
-          const effectiveCwd = evt.cwd ?? cwd;
-          sessions.set(scope, evt.sessionId, effectiveCwd);
-          log.info('session', 'set', { sessionId: evt.sessionId });
-        }
-        continue;
+      if (evt.type === 'system' && evt.sessionId) {
+        const effectiveCwd = evt.cwd ?? cwd;
+        sessions.set(scope, evt.sessionId, effectiveCwd);
+        log.info('session', 'set', { sessionId: evt.sessionId });
       }
-      if (evt.type === 'usage') {
-        if (evt.costUsd !== undefined) {
-          log.info('agent', 'usage', { costUsd: Number(evt.costUsd.toFixed(4)) });
-        }
-        continue;
+      if (evt.type === 'usage' && evt.costUsd !== undefined) {
+        log.info('agent', 'usage', { costUsd: Number(evt.costUsd.toFixed(4)) });
       }
       if (evt.type === 'ui_request') {
         await hooks?.onUiRequest(evt.request);
@@ -953,8 +953,9 @@ async function processAgentStream(
 
       const prevTerminal = state.terminal;
       const prevFooter = state.footer;
-      state = reduce(state, evt);
-      view = reduce(view, evt);
+      const elapsedMs = Date.now() - startedAt;
+      state = { ...reduce(state, evt), elapsedMs };
+      view = { ...reduce(view, evt), elapsedMs };
       if (state.footer !== prevFooter || state.terminal !== prevTerminal) {
         log.info('card', 'transition', { footer: state.footer, terminal: state.terminal });
       }
@@ -973,6 +974,9 @@ async function processAgentStream(
   // watchdog or interrupt could land, don't clobber it — that real terminal
   // wins. This avoids "OMP finished but flush was slow → timer fired
   // mid-flush → user sees 'idle_timeout' on a successful run".
+  const elapsedMs = Date.now() - startedAt;
+  state = { ...state, elapsedMs };
+  view = { ...view, elapsedMs };
   if (state.terminal === 'running') {
     if (idleFired) {
       state = markIdleTimeout(state, Math.round(idleTimeoutMs! / 60_000));

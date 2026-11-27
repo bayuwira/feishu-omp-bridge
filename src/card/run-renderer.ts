@@ -1,4 +1,5 @@
 import type { Block, FooterStatus, RunState, ToolEntry, UiState } from './run-state';
+import { runMetaText } from './run-meta';
 import { toolBodyMd, toolHeaderText } from './tool-render';
 
 const REASONING_MAX = 1500;
@@ -17,6 +18,13 @@ type Group = ToolGroup | TextGroup;
 export function renderCard(state: RunState): object {
   const elements: object[] = [];
 
+  if (state.activity) {
+    elements.push(noteMd(`⎋ ${escapeInline(state.activity.text)}`));
+  }
+  if (state.todo) {
+    elements.push(todoPanel(state.todo));
+  }
+
   if (state.reasoning.content) {
     elements.push(reasoningPanel(state.reasoning.content, state.reasoning.active));
   }
@@ -34,8 +42,12 @@ export function renderCard(state: RunState): object {
     }
   }
 
+  const meta = runMetaText(state);
+  if (meta) elements.push(noteMd(meta));
+
   if (state.terminal === 'interrupted') {
     elements.push(noteMd('_⏹ Interrupted_'));
+    elements.push(continueButton());
   } else if (state.terminal === 'idle_timeout') {
     const mins = state.idleTimeoutMinutes ?? 0;
     elements.push(noteMd(`_⏱ Stopped after ${mins} minutes without a response_`));
@@ -100,6 +112,15 @@ function reasoningPanel(content: string, active: boolean): object {
     expanded: active,
     border: 'grey',
     body: truncate(content, REASONING_MAX),
+  });
+}
+
+function todoPanel(content: string): object {
+  return collapsiblePanel({
+    title: '📋 **Plan / TODO**',
+    expanded: true,
+    border: 'blue',
+    body: `\`\`\`\n${truncate(content, 1800)}\n\`\`\``,
   });
 }
 
@@ -185,6 +206,22 @@ function stopButton(): object {
   };
 }
 
+function continueButton(): object {
+  return {
+    tag: 'button',
+    text: { tag: 'plain_text', content: '▶ Continue' },
+    type: 'primary',
+    behaviors: [{
+      type: 'callback',
+      value: {
+        __codex_cb: true,
+        action: 'continue',
+        message: 'Continue from where you stopped.',
+      },
+    }],
+  };
+}
+
 function footerStatus(status: Exclude<FooterStatus, null>): object {
   const text =
     status === 'thinking'
@@ -226,6 +263,10 @@ function summaryText(state: RunState): string {
   if (state.footer === 'streaming') return 'Responding';
   if (state.footer === 'waiting_input') return 'Waiting for input';
   return 'Thinking';
+}
+
+function escapeInline(value: string): string {
+  return value.replace(/([*_`\\])/g, '\\$1');
 }
 
 function truncate(s: string, max: number): string {

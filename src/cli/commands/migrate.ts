@@ -37,7 +37,7 @@ async function migrateLegacyPaths(): Promise<void> {
   if (legacyConfig) {
     await moveDirContents(legacyPaths.appDir, paths.appDir);
     await rmIfEmpty(legacyPaths.appDir);
-    console.log(`✓ 已搬迁配置：${legacyPaths.appDir} → ${paths.appDir}`);
+    console.log(`✓ Moved configuration: ${legacyPaths.appDir} → ${paths.appDir}`);
   }
   if (legacyCache) {
     // Move media subdirectory if present.
@@ -49,7 +49,7 @@ async function migrateLegacyPaths(): Promise<void> {
     // Move anything else at the top level too.
     await moveDirContents(legacyPaths.cacheDir, paths.appDir);
     await rmIfEmpty(legacyPaths.cacheDir);
-    console.log(`✓ 已搬迁缓存：${legacyPaths.cacheDir} → ${paths.appDir}`);
+    console.log(`✓ Moved cache: ${legacyPaths.cacheDir} → ${paths.appDir}`);
   }
 }
 
@@ -59,7 +59,7 @@ async function migrateConfigShape(path: string): Promise<void> {
     raw = await readFile(path, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      console.log('  config.json 不存在，跳过结构迁移');
+      console.log('  config.json does not exist; skipping schema migration');
       return;
     }
     throw err;
@@ -69,27 +69,27 @@ async function migrateConfigShape(path: string): Promise<void> {
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    console.error(`✗ config 不是合法 JSON (${path}):`, err);
+    console.error(`✗ Config is not valid JSON (${path}):`, err);
     process.exit(1);
   }
 
   const obj = parsed as Partial<AppConfig> & LegacyShape;
 
   if (isComplete(obj)) {
-    console.log(`✓ config 结构已是新格式：${path}`);
+    console.log(`✓ Config already uses the current schema: ${path}`);
     return;
   }
 
   if (obj.app?.id && obj.app.secret && obj.app.tenant) {
     const next: AppConfig = { accounts: { app: obj.app } };
     await saveConfig(next, path);
-    console.log(`✓ 已升级 config 结构：${path}`);
+    console.log(`✓ Upgraded config schema: ${path}`);
     console.log('  { app: ... } → { accounts: { app: ... } }');
     return;
   }
 
-  console.error(`✗ 无法识别的 config 格式：${path}`);
-  console.error('  期望 { app: { id, secret, tenant } } 或 { accounts: { app: ... } }');
+  console.error(`✗ Unrecognized config format: ${path}`);
+  console.error('  Expected { app: { id, secret, tenant } } or { accounts: { app: ... } }');
   process.exit(1);
 }
 
@@ -114,7 +114,7 @@ async function moveDirContents(from: string, to: string): Promise<void> {
     const src = join(from, name);
     const dst = join(to, name);
     if (await pathExists(dst)) {
-      console.log(`  · 跳过 ${name}（目标已存在）`);
+      console.log(`  · Skipped ${name} (destination already exists)`);
       continue;
     }
     await rename(src, dst);
