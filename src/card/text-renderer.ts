@@ -22,12 +22,12 @@ export function renderText(state: RunState): string {
   }
 
   if (state.terminal === 'interrupted') {
-    parts.push('_⏹ 已被中断_');
+    parts.push('_⏹ Interrupted_');
   } else if (state.terminal === 'idle_timeout') {
     const mins = state.idleTimeoutMinutes ?? 0;
-    parts.push(`_⏱ ${mins} 分钟无响应,已自动终止_`);
+    parts.push(`_⏱ Stopped after ${mins} minutes without a response_`);
   } else if (state.terminal === 'error' && state.errorMsg) {
-    parts.push(`⚠️ agent 失败:${state.errorMsg}`);
+    parts.push(`⚠️ Agent failed: ${state.errorMsg}`);
   } else if (state.terminal === 'running' && state.footer) {
     parts.push(footerLine(state.footer));
   }
@@ -53,19 +53,19 @@ function toolLine(tool: ToolEntry): string {
 }
 
 function footerLine(status: 'thinking' | 'tool_running' | 'streaming' | 'waiting_input'): string {
-  if (status === 'thinking') return '_🧠 正在思考…_';
-  if (status === 'tool_running') return '_🧰 正在调用工具…_';
-  if (status === 'waiting_input') return '_🧩 等待用户交互…_';
-  return '_✍️ 正在输出…_';
+  if (status === 'thinking') return '_🧠 Thinking…_';
+  if (status === 'tool_running') return '_🧰 Running tools…_';
+  if (status === 'waiting_input') return '_🧩 Waiting for input…_';
+  return '_✍️ Responding…_';
 }
 
 function renderUiContext(ui: UiState): string {
   const lines: string[] = [];
-  if (ui.title) lines.push(`- 标题：${ui.title}`);
-  for (const [key, text] of Object.entries(ui.statuses)) lines.push(`- ${key}：${text}`);
+  if (ui.title) lines.push(`- Title: ${ui.title}`);
+  for (const [key, text] of Object.entries(ui.statuses)) lines.push(`- ${key}: ${text}`);
   for (const [key, widget] of Object.entries(ui.widgets)) {
     lines.push(`- ${key}: ${(widget.lines ?? []).join(' / ')}`);
   }
-  if (ui.editorText) lines.push(`- 编辑器内容：${ui.editorText.slice(0, 300)}`);
-  return lines.length > 0 ? `> 🧩 OMP 状态\n${lines.join('\n')}` : '';
+  if (ui.editorText) lines.push(`- Editor content: ${ui.editorText.slice(0, 300)}`);
+  return lines.length > 0 ? `> 🧩 OMP status\n${lines.join('\n')}` : '';
 }

@@ -95,7 +95,7 @@ for await (const line of rl) {
     for (const event of output) state = reduce(state, event);
     const rendered = JSON.stringify(renderCard(state));
     expect(rendered).toContain('continued');
-    expect(rendered).not.toContain('未返回内容');
+    expect(rendered).not.toContain('No content returned');
   });
 
   it('surfaces a streamed assistant error when terminal messages were compacted', async () => {

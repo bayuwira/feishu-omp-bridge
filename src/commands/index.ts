@@ -248,28 +248,28 @@ async function handleNewChat(rawName: string, ctx: CommandContext): Promise<void
 async function handleCd(args: string, ctx: CommandContext): Promise<void> {
   const input = args.trim();
   if (!input) {
-    await reply(ctx, '用法：`/cd <绝对路径>` 或 `/cd ~/xxx`');
+    await reply(ctx, 'Usage: `/cd <absolute-path>` or `/cd ~/path`');
     return;
   }
   if (!input.startsWith('/') && !input.startsWith('~')) {
-    await reply(ctx, '请使用绝对路径，或 `~/xxx` 表示 home 下的子路径。');
+    await reply(ctx, 'Use an absolute path, or `~/path` for a directory under home.');
     return;
   }
   const absolute = expandTilde(input);
   try {
     const st = await stat(absolute);
     if (!st.isDirectory()) {
-      await reply(ctx, `路径不是目录：\`${absolute}\``);
+      await reply(ctx, `Path is not a directory: \`${absolute}\``);
       return;
     }
   } catch {
-    await reply(ctx, `路径不存在：\`${absolute}\``);
+    await reply(ctx, `Path does not exist: \`${absolute}\``);
     return;
   }
   ctx.activeRuns.interrupt(ctx.scope);
   ctx.workspaces.setCwd(ctx.scope, absolute);
   ctx.sessions.clear(ctx.scope);
-  await reply(ctx, `✓ 已切换 cwd 到 \`${absolute}\`\n（session 已重置）`);
+  await reply(ctx, `✓ Switched cwd to \`${absolute}\`\n(Session reset)`);
 }
 
 async function handleWs(args: string, ctx: CommandContext): Promise<void> {
@@ -315,30 +315,30 @@ async function handleWsSave(name: string, ctx: CommandContext): Promise<void> {
 
 async function handleWsUse(name: string, ctx: CommandContext): Promise<void> {
   if (!name) {
-    await reply(ctx, '用法：`/ws use <name>`');
+    await reply(ctx, 'Usage: `/ws use <name>`');
     return;
   }
   const cwd = ctx.workspaces.getNamed(name);
   if (!cwd) {
-    await reply(ctx, `未找到工作空间：\`${name}\``);
+    await reply(ctx, `Workspace not found: \`${name}\``);
     return;
   }
   ctx.activeRuns.interrupt(ctx.scope);
   ctx.workspaces.setCwd(ctx.scope, cwd);
   ctx.sessions.clear(ctx.scope);
-  await reply(ctx, `✓ 已切换到 \`${name}\` (${cwd})\n（session 已重置）`);
+  await reply(ctx, `✓ Switched to \`${name}\` (${cwd})\n(Session reset)`);
 }
 
 async function handleWsRemove(name: string, ctx: CommandContext): Promise<void> {
   if (!name) {
-    await reply(ctx, '用法：`/ws remove <name>`');
+    await reply(ctx, 'Usage: `/ws remove <name>`');
     return;
   }
   if (!ctx.workspaces.removeNamed(name)) {
-    await reply(ctx, `未找到工作空间：\`${name}\``);
+    await reply(ctx, `Workspace not found: \`${name}\``);
     return;
   }
-  await reply(ctx, `✓ 已删除工作空间：\`${name}\``);
+  await reply(ctx, `✓ Removed workspace: \`${name}\``);
 }
 
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
