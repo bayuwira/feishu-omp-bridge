@@ -76,7 +76,7 @@ export interface StatusInfo {
 
 export function statusCard(info: StatusInfo): object {
   const sessionLine = info.sessionId
-    ? `\`${info.sessionId.slice(0, 8)}…\`${info.sessionStale ? ' ⚠️ old cwd; the next message starts a new session' : ''}`
+    ? `\`${info.sessionId.slice(0, 8)}…\`${info.sessionStale ? ' ⚠️ belongs to another workspace or agent; the next message starts a new session' : ''}`
     : '(none)';
   // Thread-scoped commands affect only this native group thread.
   const scopeLine =
@@ -115,7 +115,8 @@ export function helpCard(): object {
         '- `/account` — view the current app; `/account change` replaces credentials and reconnects',
         '- `/config` — adjust response mode, tool display, access, and other preferences',
         '- `/status` — show current status',
-        '- `/model [provider/model|default]` — set the model for this Lark session',
+        '- `/model [provider/model|agy|default]` — choose an OMP or AGY model for this Lark session',
+        '- `/agy allow <exact-rule>` — permanently approve the exact AGY action returned by the bot (admin only)',
         '- `/stop` — stop the active run; the run card also has a stop button',
         '- `/timeout [N|off|default]` — configure the current session idle timeout',
         '- `/ps` — list all local bot processes and identify the one replying',
@@ -124,7 +125,7 @@ export function helpCard(): object {
         '- `/doctor [description]` — ask OMP to diagnose recent bridge logs',
         '- `/help` — show this help',
         '',
-        'All other messages go directly to OMP.',
+        'All other messages go directly to the selected agent.',
       ].join('\n'),
     ),
     HR,

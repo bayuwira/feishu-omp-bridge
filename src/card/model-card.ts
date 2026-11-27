@@ -1,14 +1,19 @@
+export interface ModelOption {
+  value: string;
+  label: string;
+}
+
 export interface ModelFormOptions {
   currentModel?: string;
   scopeOverride: boolean;
-  availableModels: readonly string[];
+  availableModels: readonly ModelOption[];
   errorMessage?: string;
 }
 
 export function modelFormCard(opts: ModelFormOptions): object {
   const current = opts.currentModel ?? 'OMP default';
   const initialModel =
-    opts.scopeOverride && opts.currentModel && opts.availableModels.includes(opts.currentModel)
+    opts.scopeOverride && opts.currentModel && opts.availableModels.some((model) => model.value === opts.currentModel)
       ? opts.currentModel
       : 'default';
   const elements: object[] = [
@@ -36,8 +41,8 @@ export function modelFormCard(opts: ModelFormOptions): object {
         options: [
           { text: { tag: 'plain_text', content: 'OMP default (inherit)' }, value: 'default' },
           ...opts.availableModels.map((model) => ({
-            text: { tag: 'plain_text', content: model },
-            value: model,
+            text: { tag: 'plain_text', content: model.label },
+            value: model.value,
           })),
         ],
       },
@@ -75,7 +80,7 @@ export function modelFormCard(opts: ModelFormOptions): object {
 
   return {
     schema: '2.0',
-    config: { summary: { content: 'Choose OMP model' } },
+    config: { summary: { content: 'Choose agent model' } },
     body: { elements },
   };
 }

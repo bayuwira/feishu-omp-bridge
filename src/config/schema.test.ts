@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getAgyBinary,
   getOmpBinary,
   getOmpModel,
   getOmpSessionDir,
@@ -18,6 +19,11 @@ function cfg(preferences: AppConfig['preferences'] = {}): AppConfig {
 describe('OMP preferences', () => {
   it('defaults OMP binary to omp', () => {
     expect(getOmpBinary(cfg())).toBe('omp');
+  });
+
+  it('defaults and trims the AGY binary', () => {
+    expect(getAgyBinary(cfg())).toBe('agy');
+    expect(getAgyBinary(cfg({ agyBinary: ' /opt/bin/agy ' }))).toBe('/opt/bin/agy');
   });
 
   it('trims configured OMP binary and model', () => {

@@ -14,8 +14,10 @@ export interface SessionEntry {
    * scope, undefined = follow global default. /new clears the whole entry,
    * so this resets to "follow global" when the user starts a new session. */
   idleTimeoutMinutes?: number;
-  /** Optional OMP model override for this Lark session scope. */
+  /** Optional agent/model override for this Lark session scope. */
   model?: string;
+  /** Agent backend that owns sessionId. Legacy entries are OMP sessions. */
+  agentId?: string;
 }
 
 type SessionMap = Record<string, SessionEntry>;
@@ -43,6 +45,7 @@ export class SessionStore {
         const idleTimeoutMinutes =
           typeof entry.idleTimeoutMinutes === 'number' ? entry.idleTimeoutMinutes : undefined;
         const model = typeof entry.model === 'string' && entry.model.trim() ? entry.model.trim() : undefined;
+        const agentId = typeof entry.agentId === 'string' && entry.agentId.trim() ? entry.agentId.trim() : undefined;
         const hasSession = sessionId !== undefined && cwd !== undefined;
         if (!hasSession && idleTimeoutMinutes === undefined && model === undefined) continue;
         this.data[chatId] = {
@@ -51,6 +54,7 @@ export class SessionStore {
           updatedAt: entry.updatedAt,
           ...(idleTimeoutMinutes !== undefined ? { idleTimeoutMinutes } : {}),
           ...(model !== undefined ? { model } : {}),
+          ...(agentId !== undefined ? { agentId } : {}),
         };
       }
     } catch (err) {
@@ -60,14 +64,14 @@ export class SessionStore {
   }
 
   /**
-   * Return the session id for this chat if it was created in the given cwd.
-   * Sessions recorded in a different cwd are stale — OMP can't resume
-   * them from a different working directory.
+   * Return the session id when cwd and agent backend both match.
+   * Entries written before agent routing are OMP sessions.
    */
-  resumeFor(chatId: string, cwd: string): string | undefined {
+  resumeFor(chatId: string, cwd: string, agentId?: string): string | undefined {
     const entry = this.data[chatId];
     if (!entry) return undefined;
     if (entry.cwd !== cwd) return undefined;
+    if (agentId && (entry.agentId ?? 'omp') !== agentId) return undefined;
     return entry.sessionId;
   }
 
@@ -75,7 +79,7 @@ export class SessionStore {
     return this.data[chatId];
   }
 
-  set(chatId: string, sessionId: string, cwd: string): void {
+  set(chatId: string, sessionId: string, cwd: string, agentId?: string): void {
     // Preserve per-scope preferences across run starts. /new (clear) wipes
     // the complete entry.
     const prev = this.data[chatId];
@@ -83,6 +87,7 @@ export class SessionStore {
       sessionId,
       cwd,
       updatedAt: Date.now(),
+      ...(agentId ? { agentId } : {}),
       ...(prev?.idleTimeoutMinutes !== undefined
         ? { idleTimeoutMinutes: prev.idleTimeoutMinutes }
         : {}),

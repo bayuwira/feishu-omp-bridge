@@ -12,12 +12,18 @@ describe('SessionStore model isolation', () => {
 
     store.setModel('chat-a', 'openai/gpt-5.6-sol');
     store.setModel('chat-b:thread-1', 'anthropic/claude-opus-4-6');
+    store.set('chat-c', 'omp-session', '/repo', 'omp');
     await store.flush();
 
     const loaded = new SessionStore(path);
     await loaded.load();
     expect(loaded.getModel('chat-a')).toBe('openai/gpt-5.6-sol');
     expect(loaded.getModel('chat-b:thread-1')).toBe('anthropic/claude-opus-4-6');
+    expect(loaded.resumeFor('chat-c', '/repo', 'omp')).toBe('omp-session');
+    expect(loaded.resumeFor('chat-c', '/repo', 'agy')).toBeUndefined();
+    loaded.set('chat-c', 'agy-session', '/repo', 'agy');
+    expect(loaded.resumeFor('chat-c', '/repo', 'agy')).toBe('agy-session');
+    expect(loaded.resumeFor('chat-c', '/repo', 'omp')).toBeUndefined();
 
     loaded.clear('chat-a');
     expect(loaded.getModel('chat-a')).toBeUndefined();

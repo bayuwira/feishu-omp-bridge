@@ -2,6 +2,14 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import type { LarkChannel, NormalizedMessage } from '@larksuiteoapi/node-sdk';
 import type { AgentAdapter } from '../agent/types';
+import {
+  AGY_MODEL_PREFIX,
+  DEFAULT_AGY_MODEL,
+  addAgyPermissionRule,
+  isAgyModel,
+  listAgyModels,
+  matchAgyModel,
+} from '../agent/agy';
 import { listOmpModels, resolveOmpModel } from '../agent/omp/models';
 import type { ActiveRuns } from '../bot/active-runs';
 import {
@@ -21,6 +29,7 @@ import { helpCard, statusCard, workspacesCard } from '../card/templates';
 import type { AppConfig, MessageReplyMode, TenantBrand } from '../config/schema';
 import {
   getAgentStopGraceMs,
+  getAgyBinary,
   getMaxConcurrentRuns,
   getMessageReplyMode,
   getOmpBinary,
@@ -99,6 +108,7 @@ const handlers: Record<string, Handler> = {
   '/ws': handleWs,
   '/status': handleStatus,
   '/model': handleModel,
+  '/agy': handleAgy,
   '/help': handleHelp,
   '/account': handleAccount,
   '/config': handleConfig,
@@ -118,6 +128,7 @@ const handlers: Record<string, Handler> = {
  */
 const ADMIN_COMMANDS = new Set([
   '/account',
+  '/agy',
   '/config',
   '/exit',
   '/reconnect',
@@ -198,6 +209,27 @@ function expandTilde(p: string): string {
   if (p === '~') return homedir();
   if (p.startsWith('~/')) return `${homedir()}${p.slice(1)}`;
   return p;
+}
+
+async function handleAgy(args: string, ctx: CommandContext): Promise<void> {
+  const trimmed = args.trim();
+  if (!trimmed.startsWith('allow ')) {
+    await reply(ctx, 'Usage: `/agy allow <exact-rule>`');
+    return;
+  }
+  const rule = trimmed.slice('allow '.length).trim();
+  try {
+    const added = await addAgyPermissionRule(rule);
+    await reply(
+      ctx,
+      added
+        ? `✓ Added AGY permission: \`${rule}\`\nMatching future actions are now auto-approved. Resend the original request.`
+        : `AGY permission is already allowed: \`${rule}\`\nResend the original request.`,
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await reply(ctx, `❌ Could not add AGY permission: ${message}`);
+  }
 }
 
 async function handleNew(args: string, ctx: CommandContext): Promise<void> {
@@ -352,15 +384,19 @@ async function handleWsRemove(name: string, ctx: CommandContext): Promise<void> 
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? homedir();
   const sess = ctx.sessions.getRaw(ctx.scope);
+  const model = ctx.sessions.getModel(ctx.scope) ?? getOmpModel(ctx.controls.cfg);
+  const agentId = isAgyModel(model) ? 'agy' : 'omp';
   const card = statusCard({
     cwd,
     sessionId: sess?.sessionId,
-    sessionStale: Boolean(sess && sess.cwd !== cwd),
-    agentName: ctx.agent.displayName,
+    sessionStale: Boolean(
+      sess && (sess.cwd !== cwd || (sess.agentId ?? 'omp') !== agentId),
+    ),
+    agentName: agentId === 'agy' ? 'Antigravity CLI' : 'Oh My Pi',
     scope: ctx.scope,
     chatMode: ctx.chatMode,
     threadScoped: ctx.chatMode !== 'p2p' && Boolean(ctx.msg.threadId),
-    model: ctx.sessions.getModel(ctx.scope) ?? getOmpModel(ctx.controls.cfg),
+    model,
   });
   await sendManagedCard(ctx.channel, ctx.msg.chatId, card, ctx.msg.messageId);
 }
@@ -693,11 +729,23 @@ async function handleModel(args: string, ctx: CommandContext): Promise<void> {
 
 async function showModelForm(ctx: CommandContext): Promise<void> {
   const override = ctx.sessions.getModel(ctx.scope);
-  let availableModels: string[];
-  try {
-    availableModels = await listOmpModels(getOmpBinary(ctx.controls.cfg));
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unable to read the OMP model catalog';
+  const [ompResult, agyResult] = await Promise.allSettled([
+    listOmpModels(getOmpBinary(ctx.controls.cfg)),
+    listAgyModels(getAgyBinary(ctx.controls.cfg)),
+  ]);
+  const availableModels = [
+    ...(ompResult.status === 'fulfilled'
+      ? ompResult.value.map((model) => ({ value: model, label: `OMP · ${model}` }))
+      : []),
+    ...(agyResult.status === 'fulfilled'
+      ? agyResult.value.map((model) => ({
+          value: `${AGY_MODEL_PREFIX}${model.id}`,
+          label: `AGY · ${model.name}`,
+        }))
+      : []),
+  ];
+  if (availableModels.length === 0) {
+    const message = 'Unable to read the OMP or AGY model catalogs';
     await finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
     return;
   }
@@ -715,13 +763,19 @@ async function showModelForm(ctx: CommandContext): Promise<void> {
 
 async function applyModel(requested: string, ctx: CommandContext): Promise<void> {
   if (!requested) {
-    return finishModelAction(ctx, modelFailureCard('Enter a model name or `default`.'), '❌ Enter a model name or `default`.');
+    return finishModelAction(ctx, modelFailureCard('Choose a model or `default`.'), '❌ Choose a model or `default`.');
   }
 
   let selected: string | undefined;
   if (!/^(default|auto|inherit)$/i.test(requested)) {
     try {
-      selected = await resolveOmpModel(getOmpBinary(ctx.controls.cfg), requested);
+      if (/^agy(?:\/|$)/i.test(requested)) {
+        const models = await listAgyModels(getAgyBinary(ctx.controls.cfg));
+        const query = requested.toLowerCase() === 'agy' ? DEFAULT_AGY_MODEL : requested;
+        selected = `${AGY_MODEL_PREFIX}${matchAgyModel(models, query).id}`;
+      } else {
+        selected = await resolveOmpModel(getOmpBinary(ctx.controls.cfg), requested);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to resolve that model';
       return finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);

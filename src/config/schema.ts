@@ -94,6 +94,8 @@ export interface AppAccess {
 export interface AppPreferences {
   /** OMP executable name or path. Default: omp. */
   ompBinary?: string;
+  /** Antigravity CLI executable name or path. Default: agy. */
+  agyBinary?: string;
   /** Optional OMP model passed as `--model`. Empty means OMP config decides. */
   ompModel?: string;
   /** Optional OMP thinking level passed as `--thinking`. */
@@ -210,6 +212,12 @@ export function secretKeyForApp(appId: string): string {
 export function getOmpBinary(cfg: AppConfig): string {
   const raw = cfg.preferences?.ompBinary ?? cfg.preferences?.codexBinary;
   if (typeof raw !== 'string' || raw.trim() === '') return 'omp';
+  return raw.trim();
+}
+
+export function getAgyBinary(cfg: AppConfig): string {
+  const raw = cfg.preferences?.agyBinary;
+  if (typeof raw !== 'string' || raw.trim() === '') return 'agy';
   return raw.trim();
 }
 

@@ -6,6 +6,7 @@ import type {
 } from '@larksuiteoapi/node-sdk';
 import { Domain, LoggerLevel, createLarkChannel } from '@larksuiteoapi/node-sdk';
 import type { AgentAdapter, AgentUiRequest } from '../agent/types';
+import { AgyAdapter, agyModelId, isAgyModel } from '../agent/agy';
 import { handleCardAction } from '../card/dispatcher';
 import { sendManagedCard, updateManagedCard } from '../card/managed';
 import { renderOmpUiRequestCard, renderOmpUiResultCard } from '../card/omp-ui';
@@ -23,6 +24,7 @@ import { tryHandleCommand, type Controls } from '../commands';
 import type { AppConfig } from '../config/schema';
 import {
   getAgentStopGraceMs,
+  getAgyBinary,
   getOmpModel,
   getMaxConcurrentRuns,
   getMessageReplyMode,
@@ -551,16 +553,18 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   log.info('prompt', 'built', { promptChars: prompt.length, quotes: quotes.length });
 
   const cwd = workspaces.cwdFor(scope) ?? homedir();
-  const resumeFrom = sessions.resumeFor(scope, cwd);
+  const selectedModel = sessions.getModel(scope) ?? getOmpModel(controls.cfg);
+  const sessionAgentId = isAgyModel(selectedModel) ? 'agy' : 'omp';
+  const resumeFrom = sessions.resumeFor(scope, cwd, sessionAgentId);
   if (resumeFrom) {
-    log.info('session', 'resume', { sessionId: resumeFrom, cwd });
+    log.info('session', 'resume', { sessionId: resumeFrom, cwd, agent: sessionAgentId });
   } else {
     const stale = sessions.getRaw(scope);
     if (stale && stale.cwd !== cwd) {
       log.info('session', 'stale-cleared', { staleCwd: stale.cwd, newCwd: cwd });
       sessions.clear(scope);
     } else {
-      log.info('session', 'fresh', { cwd });
+      log.info('session', 'fresh', { cwd, agent: sessionAgentId });
     }
   }
 
@@ -572,11 +576,15 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     cwd,
   });
 
-  const run = agent.run({
+  const runAgent =
+    sessionAgentId === 'agy'
+      ? new AgyAdapter({ binary: getAgyBinary(controls.cfg) })
+      : agent;
+  const run = runAgent.run({
     prompt,
     sessionId: resumeFrom,
     cwd,
-    model: sessions.getModel(scope) ?? getOmpModel(controls.cfg),
+    model: sessionAgentId === 'agy' ? agyModelId(selectedModel!) : selectedModel,
     imagePaths,
     stopGraceMs: getAgentStopGraceMs(controls.cfg),
     hostTools: feishuHost.tools,
@@ -826,6 +834,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
         sessions,
         scope,
         cwd,
+        sessionAgentId,
         idleTimeoutMs,
         flushView,
         runInitialState,
@@ -839,7 +848,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       // the run, then post the final rendered text once as a plain markdown
       // (msg_type=post) message — no card, no streaming, no typewriter.
       let finalState: RunState = runInitialState;
-      await processAgentStream(handle, sessions, scope, cwd, idleTimeoutMs, async (_view, live) => {
+      await processAgentStream(handle, sessions, scope, cwd, sessionAgentId, idleTimeoutMs, async (_view, live) => {
         finalState = live;
       }, runInitialState, uiHooks);
       const body = renderText(filterForPrefs(finalState));
@@ -874,6 +883,7 @@ async function processAgentStream(
   sessions: SessionStore,
   scope: string,
   cwd: string,
+  sessionAgentId: string,
   idleTimeoutMs: number | undefined,
   flush: (view: RunState, live: RunState) => Promise<void>,
   initial: RunState,
@@ -955,8 +965,8 @@ async function processAgentStream(
 
       if (evt.type === 'system' && evt.sessionId) {
         const effectiveCwd = evt.cwd ?? cwd;
-        sessions.set(scope, evt.sessionId, effectiveCwd);
-        log.info('session', 'set', { sessionId: evt.sessionId });
+        sessions.set(scope, evt.sessionId, effectiveCwd, sessionAgentId);
+        log.info('session', 'set', { sessionId: evt.sessionId, agent: sessionAgentId });
       }
       if (evt.type === 'usage' && evt.costUsd !== undefined) {
         log.info('agent', 'usage', { costUsd: Number(evt.costUsd.toFixed(4)) });
