@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import {
+  accountCancelledCard,
+  accountCurrentCard,
+  accountFailureCard,
+  accountFormCard,
+  accountSuccessCard,
+  accountValidatingCard,
+} from './account-cards';
+import { configCancelledCard, configFormCard, configSavedCard } from './config-card';
+import { renderOmpUiRequestCard, renderOmpUiResultCard } from './omp-ui';
+import { helpCard, statusCard, workspacesCard } from './templates';
+
+const HAN_CHARACTERS = /[\u3400-\u9fff]/u;
+
+const config = {
+  messageReply: 'markdown' as const,
+  showToolCalls: true,
+  maxConcurrentRuns: 10,
+  runIdleTimeoutMinutes: 0,
+  requireMentionInGroup: true,
+  allowedUsers: '',
+  allowedChats: '',
+  admins: '',
+};
+
+describe('English Lark surfaces', () => {
+  it('renders built-in cards without Chinese text', () => {
+    const cards = [
+      statusCard({
+        cwd: '/repo',
+        sessionId: 'session-123',
+        sessionStale: true,
+        agentName: 'Oh My Pi',
+        scope: 'chat:topic',
+        chatMode: 'topic',
+      }),
+      helpCard(),
+      workspacesCard('/repo', { repo: '/repo' }),
+      accountCurrentCard({ appId: 'cli_1234567890123456', botName: 'Owllie', tenant: 'lark' }),
+      accountFormCard({ errorMessage: 'Invalid credentials' }),
+      accountValidatingCard(),
+      accountSuccessCard({ appId: 'cli_1234567890123456', botName: 'Owllie', tenant: 'lark' }),
+      accountFailureCard('Invalid credentials'),
+      accountCancelledCard(),
+      configFormCard(config),
+      configSavedCard(config),
+      configCancelledCard(),
+      renderOmpUiRequestCard({ id: 'ui-1', method: 'confirm', title: 'Continue?', message: 'Proceed?' }),
+      renderOmpUiResultCard('Continue?', 'submitted'),
+    ];
+
+    for (const card of cards) {
+      expect(JSON.stringify(card)).not.toMatch(HAN_CHARACTERS);
+    }
+  });
+});

@@ -274,9 +274,9 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
       log.warn('ws', 'reconnecting', { consecutive: consecutiveReconnects });
       // Stdout escalation — surface jitter that's hidden in the file log.
       if (consecutiveReconnects === 3) {
-        console.error('⚠️ 已连续重连 3 次,网络可能不稳。');
+        console.error('⚠️ Reconnected 3 times consecutively. The network may be unstable.');
       } else if (consecutiveReconnects === 10) {
-        console.error('❌ 已连续重连 10 次,建议在飞书发 /reconnect 或重启 bot。');
+        console.error('❌ Reconnected 10 times consecutively. Send /reconnect in Lark or restart the bot.');
       }
     },
     reconnected: () => {
@@ -313,7 +313,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     appId: cfg.accounts.app.id,
     procId: controls.processId,
   });
-  console.log('正在监听消息。按 Ctrl+C 退出。\n');
+  console.log('Listening for messages. Press Ctrl+C to stop.\n');
 
   // App-level keepalive: 15s probe + wake-up detection + HTTP reachability.
   // Defense-in-depth — the SDK's pingTimeout watchdog handles half-dead WS,
@@ -1048,17 +1048,17 @@ function buildPrompt(
   const attachLines = attachments.map((a) => {
     const label =
       a.kind === 'image'
-        ? '图片'
+        ? 'image'
         : a.kind === 'audio'
-          ? '音频'
+          ? 'audio'
           : a.kind === 'video'
-            ? '视频'
-            : '文件';
+            ? 'video'
+            : 'file';
     const name = a.originalName ? ` (${a.originalName})` : '';
     return `- ${a.path}${name} — ${label}`;
   });
-  const userPart = texts.length > 0 ? texts.join('\n\n') : '请看下面的附件。';
-  return `${prefix}${userPart}\n\n附件（本地路径）：\n${attachLines.join('\n')}`;
+  const userPart = texts.length > 0 ? texts.join('\n\n') : 'Please review the attachments below.';
+  return `${prefix}${userPart}\n\nAttachments (local paths):\n${attachLines.join('\n')}`;
 }
 
 function buildBridgeContextHeader(batch: NormalizedMessage[]): string {

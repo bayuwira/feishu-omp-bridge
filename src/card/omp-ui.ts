@@ -12,7 +12,7 @@ export function ompUiRequestId(payload: Record<string, unknown>): string | undef
 }
 
 export function ompUiTitle(payload: Record<string, unknown>): string {
-  return typeof payload.title === 'string' && payload.title.trim() ? payload.title : 'OMP 交互';
+  return typeof payload.title === 'string' && payload.title.trim() ? payload.title : 'OMP interaction';
 }
 
 export function responseFromOmpUiAction(
@@ -41,7 +41,7 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
 
   const timeout = 'timeout' in request ? request.timeout : undefined;
   if (timeout !== undefined && timeout > 0) {
-    elements.push(markdown(`_此请求有超时限制：${Math.ceil(timeout / 1000)} 秒_`));
+    elements.push(markdown(`_This request expires in ${Math.ceil(timeout / 1000)} seconds_`));
   }
 
   if (request.method === 'confirm') {
@@ -49,9 +49,9 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
     elements.push({
       tag: 'action',
       actions: [
-        button('确认', 'primary', callbackValue(request, 'confirm', scope)),
-        button('否', 'default', callbackValue(request, 'deny', scope)),
-        button('取消', 'danger', callbackValue(request, 'cancel', scope)),
+        button('Confirm', 'primary', callbackValue(request, 'confirm', scope)),
+        button('No', 'default', callbackValue(request, 'deny', scope)),
+        button('Cancel', 'danger', callbackValue(request, 'cancel', scope)),
       ],
     });
   } else if (request.method === 'select') {
@@ -70,7 +70,7 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
       {
         tag: 'input',
         name: OMP_UI_VALUE_FIELD,
-        placeholder: { tag: 'plain_text', content: request.placeholder ?? '请输入' },
+        placeholder: { tag: 'plain_text', content: request.placeholder ?? 'Enter a value' },
         input_type: 'text',
       },
     ], scope));
@@ -80,23 +80,23 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
         tag: 'input',
         name: OMP_UI_VALUE_FIELD,
         default_value: request.prefill ?? '',
-        placeholder: { tag: 'plain_text', content: request.promptStyle ? '输入要发送给 OMP 的内容' : '请输入' },
+        placeholder: { tag: 'plain_text', content: request.promptStyle ? 'Enter the prompt to send to OMP' : 'Enter a value' },
         input_type: 'multiline_text',
       },
     ], scope));
   }
 
-  return shell('等待 OMP 交互', elements);
+  return shell('Waiting for OMP interaction', elements);
 }
 
 export function renderOmpUiResultCard(title: string, status: 'submitted' | 'cancelled' | 'unavailable'): object {
   const text =
     status === 'submitted'
-      ? '✅ 已提交给 OMP。'
+      ? '✅ Submitted to OMP.'
       : status === 'cancelled'
-        ? '已取消，OMP 会按取消处理。'
-        : '⚠️ 当前 OMP 任务已结束，无法提交这个交互。';
-  return shell('OMP 交互已处理', [markdown(`🧩 **${escapeMd(title)}**`), markdown(text)]);
+        ? 'Cancelled. OMP will handle this as a cancellation.'
+        : '⚠️ The current OMP run has ended, so this interaction is no longer available.';
+  return shell('OMP interaction completed', [markdown(`🧩 **${escapeMd(title)}**`), markdown(text)]);
 }
 
 function form(request: AgentUiRequest, elements: object[], scope?: string): object {
@@ -116,7 +116,7 @@ function form(request: AgentUiRequest, elements: object[], scope?: string): obje
             elements: [
               {
                 tag: 'button',
-                text: { tag: 'plain_text', content: '提交' },
+                text: { tag: 'plain_text', content: 'Submit' },
                 type: 'primary',
                 form_action_type: 'submit',
                 behaviors: [{ type: 'callback', value: callbackValue(request, 'submit', scope) }],
@@ -129,7 +129,7 @@ function form(request: AgentUiRequest, elements: object[], scope?: string): obje
             elements: [
               {
                 tag: 'button',
-                text: { tag: 'plain_text', content: '取消' },
+                text: { tag: 'plain_text', content: 'Cancel' },
                 type: 'danger',
                 behaviors: [{ type: 'callback', value: callbackValue(request, 'cancel', scope) }],
               },
@@ -176,13 +176,13 @@ function callbackValue(request: AgentUiRequest, action: string, scope?: string):
 function introText(request: AgentUiRequest): string {
   switch (request.method) {
     case 'select':
-      return 'OMP 需要你选择一个选项。';
+      return 'OMP needs you to select an option.';
     case 'confirm':
-      return 'OMP 需要你确认是否继续。';
+      return 'OMP needs you to confirm whether to continue.';
     case 'input':
-      return 'OMP 需要你输入一段文本。';
+      return 'OMP needs text input.';
     case 'editor':
-      return request.promptStyle ? 'OMP 需要你编辑即将发送的提示词。' : 'OMP 需要你编辑一段多行文本。';
+      return request.promptStyle ? 'OMP needs you to edit the outgoing prompt.' : 'OMP needs multiline text input.';
   }
 }
 

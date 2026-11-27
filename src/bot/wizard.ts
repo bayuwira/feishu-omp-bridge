@@ -3,21 +3,21 @@ import qrcode from 'qrcode-terminal';
 import type { AppConfig, TenantBrand } from '../config/schema';
 
 export async function runRegistrationWizard(): Promise<AppConfig> {
-  console.log('\n未检测到飞书应用配置，进入扫码创建向导。\n');
+  console.log('\nNo Lark app configuration was found. Starting the QR registration wizard.\n');
 
   const result = await registerApp({
     onQRCodeReady: (info) => {
-      console.log('请用飞书 App 扫描以下二维码完成应用创建：\n');
+      console.log('Scan this QR code with the Lark or Feishu app to create the application:\n');
       qrcode.generate(info.url, { small: true });
       const mins = Math.max(1, Math.round(info.expireIn / 60));
-      console.log(`\n二维码有效期：约 ${mins} 分钟`);
-      console.log(`也可以直接在浏览器打开：${info.url}\n`);
+      console.log(`\nQR code expires in approximately ${mins} minute(s)`);
+      console.log(`You can also open this URL in a browser: ${info.url}\n`);
     },
     onStatusChange: (info) => {
       if (info.status === 'domain_switched') {
-        console.log('识别到国际版租户，已切换到 larksuite.com 域名。');
+        console.log('International tenant detected. Switched to the larksuite.com domain.');
       } else if (info.status === 'slow_down') {
-        console.log('轮询速度过快，已自动降速。');
+        console.log('Polling was too fast and has been slowed automatically.');
       }
     },
   });
@@ -25,7 +25,7 @@ export async function runRegistrationWizard(): Promise<AppConfig> {
   const tenant: TenantBrand = result.user_info?.tenant_brand ?? 'feishu';
   const operatorOpenId = result.user_info?.open_id;
 
-  console.log('\n✓ 应用创建成功');
+  console.log('\n✓ Application created');
   console.log(`  App ID:  ${result.client_id}`);
   console.log(`  Tenant:  ${tenant}`);
 
@@ -51,11 +51,11 @@ export async function runRegistrationWizard(): Promise<AppConfig> {
     cfg.preferences = {
       access: { admins: [operatorOpenId] },
     };
-    console.log(`  Admin:   ${operatorOpenId} (你自己，已自动加入管理员名单)`);
+    console.log(`  Admin:   ${operatorOpenId} (you; added to the administrator list automatically)`);
   } else {
     console.log(
-      '  ⚠️ 未拿到扫码用户的 open_id；管理员列表留空 = 所有用户都能跑敏感命令。' +
-        '\n     你可以稍后在飞书发 /config 手动设置管理员。',
+      '  ⚠️ The QR user open_id was unavailable. An empty administrator list allows every permitted user to run sensitive commands.' +
+        '\n     You can set administrators later by sending /config in Lark.',
     );
   }
 

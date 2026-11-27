@@ -161,8 +161,8 @@ export async function handleCommentMention(deps: CommentDeps): Promise<void> {
     await run.stop();
 
     let reply = stripMarkdown(answer.trim());
-    if (errorMsg) reply = `⚠️ OMP 报错：${errorMsg}`;
-    if (!reply) reply = '（无回复内容）';
+    if (errorMsg) reply = `⚠️ OMP error: ${errorMsg}`;
+    if (!reply) reply = '(No response content)';
     if (reply.length > REPLY_MAX_CHARS) reply = `${reply.slice(0, REPLY_MAX_CHARS - 1)}…`;
 
     await postCommentReply(channel, target, evt, reply).catch((err) => {
@@ -298,27 +298,27 @@ function buildCommentPrompt(target: ResolvedTarget, ctx: CommentContext): string
   // hosts redirect properly within the tenant.
   const docUrl = `https://feishu.cn/${target.fileType}/${target.fileToken}`;
   const parts: string[] = [];
-  parts.push('我在飞书云文档里被 @了。文档信息：');
-  parts.push(`- 链接：${docUrl}`);
-  parts.push(`- file_token：${target.fileToken}`);
-  parts.push(`- 类型：${target.fileType}`);
+  parts.push('I was mentioned in a Lark document comment. Document details:');
+  parts.push(`- URL: ${docUrl}`);
+  parts.push(`- file_token: ${target.fileToken}`);
+  parts.push(`- Type: ${target.fileType}`);
   parts.push(
-    `- 评论范围：${ctx.isWhole ? '全文评论（针对整篇）' : '行内评论（针对选中文字）'}`,
+    `- Comment scope: ${ctx.isWhole ? 'whole-document comment' : 'inline comment on selected text'}`,
   );
   if (ctx.quote) {
     parts.push('');
-    parts.push(`用户选中的原文：\n> ${ctx.quote.replace(/\n/g, '\n> ')}`);
+    parts.push(`Selected text:\n> ${ctx.quote.replace(/\n/g, '\n> ')}`);
   }
   parts.push('');
-  parts.push(`用户的问题：${ctx.question}`);
+  parts.push(`User question: ${ctx.question}`);
   parts.push('');
   parts.push(
-    '需要读文档内容时，可以用 lark-cli：\n' +
+    'Use lark-cli if you need to read the document:\n' +
       `  \`lark-cli docs +fetch --doc ${target.fileToken}\``,
   );
   parts.push('');
   parts.push(
-    '回复要求：直接用纯文本，不要 markdown（不要 ** __ # - * > ` 之类的标记），不要代码块。云文档评论框不渲染 markdown，会原样显示这些符号。',
+    'Reply in plain text without Markdown markers or code fences. Lark document comments display Markdown symbols literally.',
   );
   return parts.join('\n');
 }

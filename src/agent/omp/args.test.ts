@@ -4,10 +4,11 @@ import { buildOmpArgs, buildOmpPrompt } from './args';
 describe('buildOmpPrompt', () => {
   it('prepends bridge run conventions to the user prompt', () => {
     const prompt = buildOmpPrompt('hello');
-    expect(prompt).toContain('# feishu-omp-bridge 运行约定');
+    expect(prompt).toContain('# feishu-omp-bridge run conventions');
     expect(prompt).toContain('hello');
     expect(prompt).toContain('<bridge_context>');
     expect(prompt).toContain('__codex_cb');
+    expect(prompt).not.toMatch(/[\u3400-\u9fff]/u);
   });
 });
 

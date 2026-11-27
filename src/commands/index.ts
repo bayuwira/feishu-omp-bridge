@@ -135,7 +135,7 @@ export async function tryHandleCommand(ctx: CommandContext): Promise<boolean> {
       cmd,
       sender: ctx.msg.senderId.slice(-6),
     });
-    await reply(ctx, '❌ 此命令仅管理员可用。');
+    await reply(ctx, '❌ This command is restricted to administrators.');
     return true;
   }
   try {
@@ -203,7 +203,7 @@ async function handleNew(args: string, ctx: CommandContext): Promise<void> {
 
   const wasRunning = ctx.activeRuns.interrupt(ctx.scope);
   ctx.sessions.clear(ctx.scope);
-  await reply(ctx, wasRunning ? '已中断当前任务并开始新会话。' : '已开始新会话。');
+  await reply(ctx, wasRunning ? 'Stopped the active run and started a new session.' : 'Started a new session.');
 }
 
 async function handleNewChat(rawName: string, ctx: CommandContext): Promise<void> {
@@ -219,7 +219,7 @@ async function handleNewChat(rawName: string, ctx: CommandContext): Promise<void
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await reply(ctx, `❌ 创建群失败：${msg}\n\n确认 bot 已开启 \`im:chat\` 权限。`);
+    await reply(ctx, `❌ Failed to create the group: ${msg}\n\nConfirm that the bot has the \`im:chat\` permission.`);
     return;
   }
 
@@ -231,8 +231,8 @@ async function handleNewChat(rawName: string, ctx: CommandContext): Promise<void
 
   // Welcome the user inside the new group with a hint about how to start.
   const welcome = sourceCwd
-    ? `🎉 群已建好，cwd 继承自原群：\`${sourceCwd}\`\n\n@我 + 任意消息开始对话。`
-    : '🎉 群已建好。\n\n@我 + 任意消息开始对话。';
+    ? `🎉 Group created. The cwd was inherited from the source group: \`${sourceCwd}\`\n\nMention me with any message to start.`
+    : '🎉 Group created.\n\nMention me with any message to start.';
   try {
     await ctx.channel.send(created.chatId, { markdown: welcome });
   } catch (err) {
@@ -241,7 +241,7 @@ async function handleNewChat(rawName: string, ctx: CommandContext): Promise<void
 
   await reply(
     ctx,
-    `✓ 已创建群 **${created.name}**，去新群里继续。`,
+    `✓ Created group **${created.name}**. Continue there.`,
   );
 }
 
@@ -288,7 +288,7 @@ async function handleWs(args: string, ctx: CommandContext): Promise<void> {
     case 'rm':
       return handleWsRemove(name, ctx);
     default:
-      await reply(ctx, '用法：`/ws [list|save <name>|use <name>|remove <name>]`');
+      await reply(ctx, 'Usage: `/ws [list|save <name>|use <name>|remove <name>]`');
   }
 }
 
@@ -301,16 +301,16 @@ async function handleWsList(ctx: CommandContext): Promise<void> {
 
 async function handleWsSave(name: string, ctx: CommandContext): Promise<void> {
   if (!name) {
-    await reply(ctx, '用法：`/ws save <name>`');
+    await reply(ctx, 'Usage: `/ws save <name>`');
     return;
   }
   const cwd = ctx.workspaces.cwdFor(ctx.scope);
   if (!cwd) {
-    await reply(ctx, '当前 chat 未设置 cwd，先用 `/cd` 设置再保存。');
+    await reply(ctx, 'This chat has no cwd. Set one with `/cd` before saving it.');
     return;
   }
   ctx.workspaces.saveNamed(name, cwd);
-  await reply(ctx, `✓ 工作空间已保存：\`${name}\` → ${cwd}`);
+  await reply(ctx, `✓ Saved workspace: \`${name}\` → ${cwd}`);
 }
 
 async function handleWsUse(name: string, ctx: CommandContext): Promise<void> {
@@ -367,20 +367,20 @@ async function handleTimeout(args: string, ctx: CommandContext): Promise<void> {
   const globalMs = getRunIdleTimeoutMs(ctx.controls.cfg);
   const globalMinutes = globalMs ? Math.round(globalMs / 60_000) : 0;
   const formatGlobal = (): string =>
-    globalMinutes > 0 ? `${globalMinutes} 分钟` : '未启用';
+    globalMinutes > 0 ? `${globalMinutes} minutes` : 'disabled';
 
   // /timeout — show effective value + source
   if (!trimmed) {
     const scopeMinutes = ctx.sessions.getIdleTimeoutMinutes(ctx.scope);
     const usage =
-      '\n\n用法:\n- `/timeout 15` 当前 session 设 15 分钟\n- `/timeout off` 当前 session 关闭探活\n- `/timeout default` 清除 session 覆盖,回退全局\n\n_注:`/new` 会清掉当前 session 的覆盖,回到全局_';
+      '\n\nUsage:\n- `/timeout 15` sets this session to 15 minutes\n- `/timeout off` disables the timeout for this session\n- `/timeout default` clears the session override and uses the global default\n\n_Note: `/new` clears the session override and restores the global default_';
     if (scopeMinutes !== undefined) {
       const effective =
-        scopeMinutes > 0 ? `${scopeMinutes} 分钟` : '已关闭（当前 session）';
-      await reply(ctx, `⏱ 当前 session 探活:${effective}\n全局默认:${formatGlobal()}${usage}`);
+        scopeMinutes > 0 ? `${scopeMinutes} minutes` : 'disabled for this session';
+      await reply(ctx, `⏱ Current session idle timeout: ${effective}\nGlobal default: ${formatGlobal()}${usage}`);
       return;
     }
-    await reply(ctx, `⏱ 当前 session 探活:跟随全局(${formatGlobal()})${usage}`);
+    await reply(ctx, `⏱ Current session idle timeout: using global default (${formatGlobal()})${usage}`);
     return;
   }
 
@@ -390,8 +390,8 @@ async function handleTimeout(args: string, ctx: CommandContext): Promise<void> {
     await reply(
       ctx,
       cleared
-        ? `✅ 已清除 session 覆盖,回退到全局(${formatGlobal()})。`
-        : `当前 session 本来就没设过覆盖,跟随全局(${formatGlobal()})。`,
+        ? `✅ Cleared the session override. Using the global default (${formatGlobal()}).`
+        : `This session had no override. Using the global default (${formatGlobal()}).`,
     );
     return;
   }
@@ -399,44 +399,44 @@ async function handleTimeout(args: string, ctx: CommandContext): Promise<void> {
   if (trimmed === 'off' || trimmed === '0') {
     ctx.sessions.setIdleTimeoutMinutes(ctx.scope, 0);
     log.info('command', 'timeout-off', { scope: ctx.scope });
-    await reply(ctx, '✅ 已关闭当前 session 的探活。');
+    await reply(ctx, '✅ Disabled the idle timeout for this session.');
     return;
   }
 
   const n = Number.parseInt(trimmed, 10);
   if (!Number.isFinite(n) || n < 1 || n > 120) {
-    await reply(ctx, '❌ 用法:`/timeout <1-120>` / `/timeout off` / `/timeout default`');
+    await reply(ctx, '❌ Usage: `/timeout <1-120>` / `/timeout off` / `/timeout default`');
     return;
   }
   ctx.sessions.setIdleTimeoutMinutes(ctx.scope, n);
   log.info('command', 'timeout-set', { scope: ctx.scope, minutes: n });
-  await reply(ctx, `✅ 当前 session 探活已设为 ${n} 分钟。`);
+  await reply(ctx, `✅ Set this session idle timeout to ${n} minutes.`);
 }
 
 async function handlePs(_args: string, ctx: CommandContext): Promise<void> {
   const live = readAndPrune();
   log.info('command', 'ps', { count: live.length });
   if (live.length === 0) {
-    await reply(ctx, '当前没有 bot 在运行(理论上不可能,你正在跟其中之一对话…)');
+    await reply(ctx, 'No bots are running. This should be impossible because one is replying to you.');
     return;
   }
 
   const rows: string[] = [
-    '| # | ID | Bot | 启动 |',
+    '| # | ID | Bot | Started |',
     '|---|---|---|---|',
   ];
   for (const [idx, e] of live.entries()) {
     const ago = formatAgo(Date.now() - new Date(e.startedAt).getTime());
-    const me = e.id === ctx.controls.processId ? ' ← 当前正在回复' : '';
+    const me = e.id === ctx.controls.processId ? ' ← replying now' : '';
     const bot = e.botName ? `${e.botName} (\`${e.appId}\`)` : `\`${e.appId}\``;
     rows.push(`| ${idx + 1} | \`${e.id}\`${me} | ${bot} | ${ago} |`);
   }
   const body = [
-    `🧭 **当前有 ${live.length} 个 bot 在运行**`,
+    `🧭 **${live.length} bot(s) running**`,
     '',
     rows.join('\n'),
     '',
-    '用 `/exit <id|#>` 关掉某一个;`/exit ' + ctx.controls.processId + '` 关掉正在回复你的这个 bot。',
+    'Use `/exit <id|#>` to stop one; `/exit ' + ctx.controls.processId + '` stops the bot replying to you.',
   ].join('\n');
   await reply(ctx, body);
 }
@@ -446,21 +446,21 @@ async function handleExit(args: string, ctx: CommandContext): Promise<void> {
   if (!target) {
     await reply(
       ctx,
-      '用法:`/exit <id|#>` —— `id` 是 `/ps` 显示的短 id,`#` 是序号。\n' +
-        `当前正在回复你的是 \`${ctx.controls.processId}\`。`,
+      'Usage: `/exit <id|#>` — `id` is the short ID shown by `/ps`; `#` is its row number.\n' +
+        `The bot replying to you is \`${ctx.controls.processId}\`.`,
     );
     return;
   }
   const entry = resolveTarget(target);
   if (!entry) {
-    await reply(ctx, `❌ 没找到匹配的 bot:\`${target}\`。发 \`/ps\` 看可选目标。`);
+    await reply(ctx, `❌ No bot matches \`${target}\`. Send \`/ps\` to list available targets.`);
     return;
   }
 
   // Targeting ourselves — graceful disconnect + process.exit(0) via controls.
   if (entry.id === ctx.controls.processId) {
     log.info('command', 'exit-self', { id: entry.id });
-    await reply(ctx, `👋 即将关闭当前 bot \`${entry.id}\`,再见。`);
+    await reply(ctx, `👋 Stopping the current bot \`${entry.id}\`. Goodbye.`);
     // Detach to give the reply send a chance to complete before we tear
     // down. controls.exit() awaits disconnect then process.exit().
     void (async () => {
@@ -477,7 +477,7 @@ async function handleExit(args: string, ctx: CommandContext): Promise<void> {
   try {
     process.kill(entry.pid, 'SIGTERM');
   } catch (err) {
-    await reply(ctx, `❌ 关掉 bot \`${entry.id}\` 失败:${(err as Error).message}`);
+    await reply(ctx, `❌ Failed to stop bot \`${entry.id}\`: ${(err as Error).message}`);
     return;
   }
   // Brief grace before reporting.
@@ -486,67 +486,67 @@ async function handleExit(args: string, ctx: CommandContext): Promise<void> {
   if (stillAlive) {
     await reply(
       ctx,
-      `📨 已请求关闭 \`${entry.id}\`,但还在收尾。再发 \`/ps\` 复查一下。`,
+      `📨 Asked \`${entry.id}\` to stop, but it is still shutting down. Send \`/ps\` to check again.`,
     );
   } else {
-    await reply(ctx, `✓ 已关闭 bot \`${entry.id}\`。`);
+    await reply(ctx, `✓ Stopped bot \`${entry.id}\`.`);
   }
 }
 
 function formatAgo(ms: number): string {
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s 前`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m 前`;
-  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h 前`;
-  return `${Math.floor(ms / 86_400_000)}d 前`;
+  if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
+  return `${Math.floor(ms / 86_400_000)}d ago`;
 }
 
 async function handleReconnect(_args: string, ctx: CommandContext): Promise<void> {
   log.info('command', 'reconnect');
-  await reply(ctx, '⏳ 正在重连…');
+  await reply(ctx, '⏳ Reconnecting...');
   try {
     await ctx.controls.restart();
     log.info('command', 'reconnect-ok');
   } catch (err) {
     log.fail('command', err, { step: 'reconnect' });
-    await reply(ctx, `❌ 重连失败:${err instanceof Error ? err.message : String(err)}`);
+    await reply(ctx, `❌ Reconnect failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-const DOCTOR_INSTRUCTIONS = `你是 feishu-omp-bridge 的诊断助理。下面会给你两段输入:
-1. 用户的故障描述
-2. 最近的运行日志(JSON line 格式,旧→新)
+const DOCTOR_INSTRUCTIONS = `You are the feishu-omp-bridge diagnostic assistant. You receive:
+1. The user's problem description
+2. Recent runtime logs in JSON Lines format, oldest first
 
-日志字段含义:
-- ts: ISO 时间戳
+Log fields:
+- ts: ISO timestamp
 - level: info | warn | error
-- phase: 模块阶段。常见值: ws(WebSocket), intake(消息入站), queue(去抖队列), flush(批处理), media(附件下载), prompt(prompt 组装), session(会话), agent(OMP 子进程), card(卡片渲染), comment(文档评论), cardAction(卡片回调), command(斜杠命令), sdk(飞书 SDK 内部)
-- event: enter | exit | transition | fail | 各 phase 自定义事件
-- traceId: 同一逻辑操作的串联 ID(同一条消息的多个日志会共享)
-- chatId: 飞书聊天 ID(用 chatId 反查相关日志)
+- phase: module phase. Common values: ws (WebSocket), intake, queue, flush, media, prompt, session, agent, card, comment, cardAction, command, sdk
+- event: enter | exit | transition | fail | phase-specific event
+- traceId: links events from the same logical operation
+- chatId: Lark chat ID for correlating related events
 
-回复严格三段,markdown 标题用二级:
+Reply in English with exactly these three level-two Markdown sections:
 
-## 可能原因
-1-3 条最有可能的原因,每条带具体日志的时间戳或 traceId 引用。
+## Possible causes
+List the 1–3 most likely causes. Cite a concrete timestamp or traceId for each.
 
-## 关键日志片段
-3-5 条最重要的日志,直接贴 JSON 行原文,后跟一行说明为什么重要。
+## Key log entries
+Quote the 3–5 most relevant JSON lines and explain why each matters.
 
-## 建议下一步
-1-3 条具体可执行的动作(检查 X / 重启 Y / 等待 Z 之类)。
+## Recommended next steps
+List 1–3 concrete actions, such as checking a dependency, restarting a component, or waiting for recovery.
 
-如果日志里没有任何相关线索,直接说"日志不足以判断,建议:"再列动作。回复要直接,不寒暄。`;
+If the logs contain no relevant evidence, say "The logs are insufficient to determine the cause. Recommended next steps:" and list the actions. Be direct and omit greetings.`;
 
 function buildDoctorPrompt(description: string, logs: string): string {
-  const desc = description.trim() || '(用户没写描述,自行从日志找最显眼的异常。)';
+  const desc = description.trim() || '(No description provided. Identify the most significant anomaly in the logs.)';
   return `${DOCTOR_INSTRUCTIONS}
 
 ---
 
-用户故障描述:
+User problem description:
 ${desc}
 
-最近的运行日志:
+Recent runtime logs:
 \`\`\`
 ${logs}
 \`\`\``;
@@ -564,7 +564,7 @@ async function handleDoctor(args: string, ctx: CommandContext): Promise<void> {
   if (!rawLogs.trim()) {
     await ctx.channel.send(
       ctx.msg.chatId,
-      { text: '没有找到日志文件 — bridge 可能刚启动或日志目录不可写。' },
+      { text: 'No log files were found. The bridge may have just started or the log directory may be unavailable.' },
       { replyTo: ctx.msg.messageId },
     );
     return;
@@ -579,7 +579,7 @@ async function handleDoctor(args: string, ctx: CommandContext): Promise<void> {
   // open_id (Lark auto-opens the p2p chat with the bot).
   const isP2p = ctx.chatMode === 'p2p';
   if (!isP2p) {
-    await reply(ctx, '🔍 已收到诊断请求，分析结果将私信发给你。');
+    await reply(ctx, '🔍 Diagnostic request received. I will send the analysis to you in a direct message.');
   }
 
   const prompt = buildDoctorPrompt(args, logs);
@@ -683,7 +683,7 @@ async function handleAccount(args: string, ctx: CommandContext): Promise<void> {
     case 'cancel':
       return cancelAccount(ctx);
     default:
-      await reply(ctx, '用法：`/account` 或 `/account change`');
+      await reply(ctx, 'Usage: `/account` or `/account change`');
   }
 }
 
@@ -780,7 +780,7 @@ async function submitAccount(ctx: CommandContext): Promise<void> {
     };
 
     if (!appId || !appSecret) {
-      await finishFailure('App ID 或 App Secret 为空');
+      await finishFailure('App ID or App Secret is empty');
       return;
     }
 
@@ -806,7 +806,7 @@ async function submitAccount(ctx: CommandContext): Promise<void> {
       await saveConfig(newCfg, configPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      await finishFailure(`保存凭据失败：${msg}`);
+      await finishFailure(`Failed to save credentials: ${msg}`);
       return;
     }
 
@@ -845,7 +845,7 @@ async function handleConfig(args: string, ctx: CommandContext): Promise<void> {
     case 'cancel':
       return cancelConfig(ctx);
     default:
-      await reply(ctx, '用法:`/config`');
+      await reply(ctx, 'Usage: `/config`');
   }
 }
 
@@ -945,7 +945,7 @@ async function submitConfig(ctx: CommandContext): Promise<void> {
     });
     await reply(
       ctx,
-      `❌ 拒绝提交:你设置了非空的管理员列表,但其中不包含你自己的 open_id (\`${ctx.msg.senderId}\`)。这会立即把你自己锁出 /config。请把自己的 open_id 加进去再提交。`,
+      `❌ Submission rejected: the administrator list is not empty but does not include your open_id (\`${ctx.msg.senderId}\`). This would immediately lock you out of /config. Add your open_id and submit again.`,
     );
     return;
   }
@@ -971,7 +971,7 @@ async function submitConfig(ctx: CommandContext): Promise<void> {
     });
     await reply(
       ctx,
-      `❌ 拒绝提交:你设置了非空的群白名单,但其中不包含当前会话的 chat_id (\`${ctx.msg.chatId}\`)。提交后这个会话的消息会被 intake 静默丢弃,bot 不再响应。要么把当前 chat_id 加进白名单,要么清空"群白名单"留待空(=所有会话都响应)。`,
+      `❌ Submission rejected: the group allowlist is not empty but does not include the current chat_id (\`${ctx.msg.chatId}\`). Future messages from this chat would be silently ignored. Add the current chat_id or leave the group allowlist empty to allow all groups.`,
     );
     return;
   }
