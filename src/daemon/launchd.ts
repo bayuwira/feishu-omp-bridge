@@ -20,6 +20,8 @@ export interface PlistInputs {
    * tools (lark-cli, OMP) can be resolved by name. launchd defaults
    * to a very minimal PATH otherwise. */
   envPath: string;
+  /** Optional non-default bridge config file. */
+  configPath?: string;
 }
 
 export function buildPlist(inputs: PlistInputs): string {
@@ -40,7 +42,7 @@ export function buildPlist(inputs: PlistInputs): string {
         <string>${escape(inputs.nodePath)}</string>
         <string>${escape(inputs.bridgeEntryPath)}</string>
         <string>run</string>
-    </array>
+${inputs.configPath ? `        <string>--config</string>\n        <string>${escape(inputs.configPath)}</string>\n` : ''}    </array>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -59,7 +61,7 @@ export function buildPlist(inputs: PlistInputs): string {
 `;
 }
 
-export async function writePlist(): Promise<void> {
+export async function writePlist(configPath?: string): Promise<void> {
   const bridgeEntryPath = process.argv[1];
   if (!bridgeEntryPath) {
     throw new Error('cannot determine bridge entry path (process.argv[1] is empty)');
@@ -68,6 +70,7 @@ export async function writePlist(): Promise<void> {
     nodePath: process.execPath,
     bridgeEntryPath,
     envPath: process.env.PATH ?? '',
+    configPath,
   });
   const plistPath = launchAgentPlistPath();
   await mkdir(dirname(plistPath), { recursive: true });

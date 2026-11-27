@@ -56,8 +56,9 @@ program
 program
   .command('start')
   .description('Install (if needed) and start the bridge as an OS-managed daemon')
+  .option('-c, --config <path>', 'path to config file')
   .option('--skip-check-lark-cli', 'skip lark-cli pre-flight check (auto-install + bind)')
-  .action(async (opts: { skipCheckLarkCli?: boolean }) => {
+  .action(async (opts: { config?: string; skipCheckLarkCli?: boolean }) => {
     await runServiceStart(opts);
   });
 

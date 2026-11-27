@@ -91,9 +91,14 @@ node bin/feishu-omp-bridge.mjs run --skip-check-lark-cli
 
 # Use a non-default config for a foreground process
 node bin/feishu-omp-bridge.mjs run --config /path/to/config.json
+
+# Persist a non-default config in the installed daemon
+node bin/feishu-omp-bridge.mjs start --config /path/to/config.json
 ```
 
-The `start` command does not run the wizard and does not accept `--config`; configure the default file with `run` first if necessary.
+`start --config` resolves the path to an absolute path and stores it in the
+generated OS service definition. Later `restart`, `status`, and `stop`
+commands use that registered service without requiring the flag again.
 
 ## Foreground vs. daemon
 
@@ -113,7 +118,7 @@ These are deliberately different commands:
 A daemon is not a second implementation of the bot. `start` generates an OS service whose actual command is equivalent to:
 
 ```text
-node <bridge-entry-point> run
+node <bridge-entry-point> run [--config <absolute-path>]
 ```
 
 Consequently, after changing source code or rebuilding, run `start` again so the service definition captures the current Node executable, entry point, and PATH.
@@ -122,6 +127,7 @@ Consequently, after changing source code or rebuilding, run `start` again so the
 
 ```bash
 node bin/feishu-omp-bridge.mjs start
+node bin/feishu-omp-bridge.mjs start --config /path/to/config.json
 node bin/feishu-omp-bridge.mjs status
 node bin/feishu-omp-bridge.mjs restart
 node bin/feishu-omp-bridge.mjs stop

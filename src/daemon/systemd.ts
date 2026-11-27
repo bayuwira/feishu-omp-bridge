@@ -19,6 +19,8 @@ export interface UnitInputs {
    * tools (lark-cli, OMP) can be resolved by name. systemd user units
    * inherit a minimal env otherwise. */
   envPath: string;
+  /** Optional non-default bridge config file. */
+  configPath?: string;
 }
 
 /**
@@ -36,6 +38,7 @@ export interface UnitInputs {
  */
 export function buildUnit(inputs: UnitInputs): string {
   const escape = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const configArgs = inputs.configPath ? ` --config "${escape(inputs.configPath)}"` : '';
   return `[Unit]
 Description=Lark Channel Bridge bot
 After=network-online.target
@@ -43,7 +46,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart="${escape(inputs.nodePath)}" "${escape(inputs.bridgeEntryPath)}" run
+ExecStart="${escape(inputs.nodePath)}" "${escape(inputs.bridgeEntryPath)}" run${configArgs}
 Restart=always
 RestartSec=5
 StandardOutput=append:${daemonStdoutPath()}
@@ -55,7 +58,7 @@ WantedBy=default.target
 `;
 }
 
-export async function writeUnit(): Promise<void> {
+export async function writeUnit(configPath?: string): Promise<void> {
   const bridgeEntryPath = process.argv[1];
   if (!bridgeEntryPath) {
     throw new Error('cannot determine bridge entry path (process.argv[1] is empty)');
@@ -64,6 +67,7 @@ export async function writeUnit(): Promise<void> {
     nodePath: process.execPath,
     bridgeEntryPath,
     envPath: process.env.PATH ?? '',
+    configPath,
   });
   const unitPath = systemdUnitPath();
   await mkdir(dirname(unitPath), { recursive: true });

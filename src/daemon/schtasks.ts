@@ -17,6 +17,8 @@ export interface LauncherInputs {
   bridgeEntryPath: string;
   /** PATH for the child process; baked into the .cmd via `set PATH=`. */
   envPath: string;
+  /** Optional non-default bridge config file. */
+  configPath?: string;
 }
 
 /**
@@ -32,15 +34,16 @@ export interface LauncherInputs {
  * daemon restarts.
  */
 export function buildLauncherCmd(inputs: LauncherInputs): string {
+  const configArgs = inputs.configPath ? ` --config "${inputs.configPath}"` : '';
   return [
     '@echo off',
     `set "PATH=${inputs.envPath}"`,
-    `"${inputs.nodePath}" "${inputs.bridgeEntryPath}" run >> "${daemonStdoutPath()}" 2>> "${daemonStderrPath()}"`,
+    `"${inputs.nodePath}" "${inputs.bridgeEntryPath}" run${configArgs} >> "${daemonStdoutPath()}" 2>> "${daemonStderrPath()}"`,
     '',
   ].join('\r\n');
 }
 
-async function writeLauncherCmd(): Promise<void> {
+async function writeLauncherCmd(configPath?: string): Promise<void> {
   const bridgeEntryPath = process.argv[1];
   if (!bridgeEntryPath) {
     throw new Error('cannot determine bridge entry path (process.argv[1] is empty)');
@@ -49,6 +52,7 @@ async function writeLauncherCmd(): Promise<void> {
     nodePath: process.execPath,
     bridgeEntryPath,
     envPath: process.env.PATH ?? '',
+    configPath,
   });
   const cmdPath = windowsLauncherCmdPath();
   await mkdir(dirname(cmdPath), { recursive: true });
@@ -79,8 +83,8 @@ function runSchtasks(args: string[]): SchtasksResult {
  * The /TR value is the .cmd wrapper path. Schtasks treats /TR as a command
  * line, so wrapping in quotes keeps spaces in the path intact.
  */
-export async function installTask(): Promise<SchtasksResult> {
-  await writeLauncherCmd();
+export async function installTask(configPath?: string): Promise<SchtasksResult> {
+  await writeLauncherCmd(configPath);
   return runSchtasks([
     '/Create',
     '/F',

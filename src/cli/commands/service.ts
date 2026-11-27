@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { OmpAdapter } from '../../agent';
 import { isComplete } from '../../config/schema';
 import { loadConfig } from '../../config/store';
@@ -11,6 +12,8 @@ import { readAndPrune, type ProcessEntry } from '../../runtime/registry';
 import { preFlightChecks } from '../preflight';
 
 export interface ServiceStartOptions {
+  /** Config file to persist in the generated service command. */
+  config?: string;
   /** Skip lark-cli auto-install + bind during `start`. */
   skipCheckLarkCli?: boolean;
 }
@@ -29,6 +32,16 @@ function requireAdapter(cmdName: string): ServiceAdapter {
     process.exit(1);
   }
   return adapter;
+}
+
+function serviceEntry(adapter: ServiceAdapter): ProcessEntry | undefined {
+  const { pid } = adapter.parseStatus(adapter.describeStatus());
+  const live = readAndPrune();
+  if (pid) {
+    const processId = Number(pid);
+    return live.find((entry) => entry.pid === processId && Boolean(entry.botName));
+  }
+  return live.find((entry) => Boolean(entry.botName));
 }
 
 /**
@@ -72,8 +85,8 @@ function printServiceFailure(verb: 'started' | 'restarted', stderr: string): voi
   console.error(cleaned);
 }
 
-async function ensureBridgeConfigured(): Promise<void> {
-  const cfg = await loadConfig();
+async function ensureBridgeConfigured(configPath?: string): Promise<void> {
+  const cfg = await loadConfig(configPath);
   if (!isComplete(cfg)) {
     console.error('bot 还没配置 app 凭据。');
     console.error('请先运行 `run` 完成首次扫码向导,再回来 `start`。');
@@ -93,7 +106,6 @@ async function ensureBridgeConfigured(): Promise<void> {
  * get misreported as our newly-spawned one.
  */
 async function waitForServiceConnect(
-  appId: string,
   beforePids: ReadonlySet<number>,
   timeoutMs = 30_000,
 ): Promise<ProcessEntry | undefined> {
@@ -101,7 +113,7 @@ async function waitForServiceConnect(
   while (Date.now() < deadline) {
     const live = readAndPrune();
     const fresh = live.find(
-      (e) => e.appId === appId && !beforePids.has(e.pid) && Boolean(e.botName),
+      (entry) => !beforePids.has(entry.pid) && Boolean(entry.botName),
     );
     if (fresh) return fresh;
     await new Promise((r) => setTimeout(r, 500));
@@ -118,13 +130,7 @@ async function reportConnectAfter(
   verb: 'started' | 'restarted',
   fn: () => ServiceResultLike,
 ): Promise<void> {
-  const cfg = await loadConfig();
-  const appId = cfg.accounts?.app?.id ?? '';
-  const beforePids = new Set(
-    readAndPrune()
-      .filter((e) => e.appId === appId)
-      .map((e) => e.pid),
-  );
+  const beforePids = new Set(readAndPrune().map((entry) => entry.pid));
 
   const r = await fn();
   if (!r.ok) {
@@ -135,7 +141,7 @@ async function reportConnectAfter(
   const action = verb === 'started' ? '正在等待 bot 连接...' : '正在等待 bot 重新连接...';
   console.log(action);
 
-  const entry = await waitForServiceConnect(appId, beforePids);
+  const entry = await waitForServiceConnect(beforePids);
   if (entry) {
     const agent = new OmpAdapter();
     const verbZh = verb === 'started' ? '已启动' : '已重启';
@@ -158,14 +164,15 @@ async function reportConnectAfter(
  */
 export async function runServiceStart(opts: ServiceStartOptions = {}): Promise<void> {
   const adapter = requireAdapter('start');
-  await ensureBridgeConfigured();
+  const configPath = opts.config ? resolve(opts.config) : undefined;
+  await ensureBridgeConfigured(configPath);
   // Run the same lark-cli check as `bridge run` BEFORE writing the
   // service file — the user is in a TTY here and can answer the install
   // prompt. The daemon's own preflight (when launchd / systemd spawns
   // it) will be non-TTY and would silently skip the install.
   await preFlightChecks({ skipCheckLarkCli: opts.skipCheckLarkCli });
 
-  await adapter.install();
+  await adapter.install(configPath);
 
   // If already running, stop first so start operations don't race.
   if (adapter.isRunning()) {
@@ -212,11 +219,7 @@ export async function runServiceStop(): Promise<void> {
   // Snapshot bot info BEFORE stop so the success message can name
   // exactly which bot got stopped. Reading after would race the
   // unregisterSync the daemon fires on shutdown.
-  const cfg = await loadConfig();
-  const appId = cfg.accounts?.app?.id;
-  const entry = appId
-    ? readAndPrune().find((e) => e.appId === appId && Boolean(e.botName))
-    : undefined;
+  const entry = serviceEntry(adapter);
 
   const r = await adapter.stopAndDisableAutostart();
   if (!r.ok) {
@@ -264,11 +267,7 @@ export async function runServiceStatus(): Promise<void> {
     return;
   }
 
-  const cfg = await loadConfig();
-  const appId = cfg.accounts?.app?.id;
-  const entry = appId
-    ? readAndPrune().find((e) => e.appId === appId && Boolean(e.botName))
-    : undefined;
+  const entry = serviceEntry(adapter);
 
   const { pid, lastExit } = adapter.parseStatus(adapter.describeStatus());
 
