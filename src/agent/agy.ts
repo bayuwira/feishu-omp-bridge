@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Readable } from 'node:stream';
 import { log } from '../core/logger';
-import type { AgentAdapter, AgentEvent, AgentRun, AgentRunOptions } from './types';
+import type { AgentAdapter, AgentEvent, AgentRun, AgentRunOptions, AgentUiResponse } from './types';
 import { buildOmpPrompt } from './omp/args';
 
 const execFileAsync = promisify(execFile);
@@ -21,18 +21,35 @@ export interface AgyModel {
 
 export interface AgyAdapterOptions {
   binary?: string;
+  permissionSettingsPath?: string;
 }
 
 type AgyChild = ChildProcessByStdio<null, Readable, Readable>;
+
+interface AgyExecution {
+  child: AgyChild;
+  stdout: Promise<string>;
+  stderr: Promise<string>;
+  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  getError(): Error | undefined;
+}
+
+interface AgyApproval {
+  id: string;
+  response: Promise<AgentUiResponse>;
+  resolve(response: AgentUiResponse): void;
+}
 
 export class AgyAdapter implements AgentAdapter {
   readonly id = 'agy';
   readonly displayName = 'Antigravity CLI';
 
   private readonly binary: string;
+  private readonly permissionSettingsPath: string | undefined;
 
   constructor(opts: AgyAdapterOptions = {}) {
     this.binary = opts.binary ?? 'agy';
+    this.permissionSettingsPath = opts.permissionSettingsPath;
   }
 
   async isAvailable(): Promise<boolean> {
@@ -45,50 +62,95 @@ export class AgyAdapter implements AgentAdapter {
 
   run(opts: AgentRunOptions): AgentRun {
     const model = opts.model?.trim() || DEFAULT_AGY_MODEL;
-    const args = ['--sandbox', '--output-format', 'stream-json', '--model', model];
-    if (opts.sessionId) args.push('--conversation', opts.sessionId);
-    if (opts.cwd) args.push('--add-dir', opts.cwd);
-    args.push('-p', buildOmpPrompt(opts.prompt));
-
-    const child = spawn(this.binary, args, {
-      cwd: opts.cwd,
-      detached: true,
-      env: {
-        ...process.env,
-        LARK_CHANNEL: process.env.LARK_CHANNEL ?? '1',
-        FEISHU_OMP_BRIDGE: '1',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }) as AgyChild;
-    const stdout = collect(child.stdout);
-    const stderr = collect(child.stderr);
-    const exited = waitForExit(child);
-    let runtimeError: Error | undefined;
-    child.once('error', (err) => {
-      runtimeError = err;
-    });
-
-    log.info('agent', 'spawn', {
-      agent: 'agy',
-      pid: child.pid ?? null,
-      cwd: opts.cwd ?? process.cwd(),
-      hasSession: Boolean(opts.sessionId),
-      promptChars: opts.prompt.length,
-      model,
-    });
-
     const stopGraceMs = opts.stopGraceMs ?? 5000;
+    let active: AgyExecution | undefined;
+    let pendingApproval: AgyApproval | undefined;
+    let approvalSequence = 0;
+    let stopped = false;
+
+    const spawnExecution = (prompt: string, sessionId: string | undefined): AgyExecution => {
+      const args = ['--sandbox', '--output-format', 'stream-json', '--model', model];
+      if (sessionId) args.push('--conversation', sessionId);
+      if (opts.cwd) args.push('--add-dir', opts.cwd);
+      args.push('-p', buildOmpPrompt(prompt));
+
+      const child = spawn(this.binary, args, {
+        cwd: opts.cwd,
+        detached: true,
+        env: {
+          ...process.env,
+          LARK_CHANNEL: process.env.LARK_CHANNEL ?? '1',
+          FEISHU_OMP_BRIDGE: '1',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }) as AgyChild;
+      let runtimeError: Error | undefined;
+      child.once('error', (err) => {
+        runtimeError = err;
+      });
+      const execution: AgyExecution = {
+        child,
+        stdout: collect(child.stdout),
+        stderr: collect(child.stderr),
+        exited: waitForExit(child),
+        getError: () => runtimeError,
+      };
+      active = execution;
+      log.info('agent', 'spawn', {
+        agent: 'agy',
+        pid: child.pid ?? null,
+        cwd: opts.cwd ?? process.cwd(),
+        hasSession: Boolean(sessionId),
+        promptChars: prompt.length,
+        model,
+      });
+      return execution;
+    };
+
+    const createApproval = (): AgyApproval => {
+      let resolve!: (response: AgentUiResponse) => void;
+      const approval: AgyApproval = {
+        id: `agy-permission-${Date.now()}-${++approvalSequence}`,
+        response: new Promise<AgentUiResponse>((settle) => {
+          resolve = settle;
+        }),
+        resolve: (response) => resolve(response),
+      };
+      pendingApproval = approval;
+      return approval;
+    };
+
     return {
-      events: agyEvents(model, stdout, stderr, exited, () => runtimeError),
+      events: agyEvents({
+        model,
+        prompt: opts.prompt,
+        sessionId: opts.sessionId,
+        permissionSettingsPath: this.permissionSettingsPath,
+        spawnExecution,
+        createApproval,
+        isStopped: () => stopped,
+      }),
+      respondToUi(requestId, response) {
+        if (pendingApproval?.id !== requestId) return false;
+        const approval = pendingApproval;
+        pendingApproval = undefined;
+        approval.resolve(response);
+        return true;
+      },
       async stop() {
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        signalProcessGroup(child, 'SIGTERM');
-        if (await waitForExitWithin(exited, stopGraceMs)) return;
-        signalProcessGroup(child, 'SIGKILL');
-        await exited;
+        stopped = true;
+        const approval = pendingApproval;
+        pendingApproval = undefined;
+        approval?.resolve({ cancelled: true });
+        const execution = active;
+        if (!execution || execution.child.exitCode !== null || execution.child.signalCode !== null) return;
+        signalProcessGroup(execution.child, 'SIGTERM');
+        if (await waitForExitWithin(execution.exited, stopGraceMs)) return;
+        signalProcessGroup(execution.child, 'SIGKILL');
+        await execution.exited;
       },
       waitForExit(timeoutMs: number): Promise<boolean> {
-        return waitForExitWithin(exited, timeoutMs);
+        return active ? waitForExitWithin(active.exited, timeoutMs) : Promise.resolve(true);
       },
     };
   }
@@ -174,50 +236,111 @@ export function parseAgyOutput(raw: string): ParsedAgyOutput | undefined {
   };
 }
 
-async function* agyEvents(
-  model: string,
-  stdout: Promise<string>,
-  stderr: Promise<string>,
-  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>,
-  getError: () => Error | undefined,
-): AsyncGenerator<AgentEvent> {
-  yield { type: 'system', model: `${AGY_MODEL_PREFIX}${model}` };
-  const [raw, diagnostic, result] = await Promise.all([stdout, stderr, exited]);
-  if (diagnostic.trim()) log.warn('agent', 'agy-stderr', { chars: diagnostic.length });
-  const runtimeError = getError();
-  if (runtimeError) {
-    yield { type: 'error', message: 'AGY could not be started' };
+interface AgyEventsOptions {
+  model: string;
+  prompt: string;
+  sessionId?: string;
+  permissionSettingsPath?: string;
+  spawnExecution(prompt: string, sessionId: string | undefined): AgyExecution;
+  createApproval(): AgyApproval;
+  isStopped(): boolean;
+}
+
+const MAX_PERMISSION_APPROVALS = 20;
+
+async function* agyEvents(opts: AgyEventsOptions): AsyncGenerator<AgentEvent> {
+  yield { type: 'system', model: `${AGY_MODEL_PREFIX}${opts.model}` };
+  let prompt = opts.prompt;
+  let sessionId = opts.sessionId;
+  let approvals = 0;
+
+  while (!opts.isStopped()) {
+    const execution = opts.spawnExecution(prompt, sessionId);
+    const [raw, diagnostic, result] = await Promise.all([
+      execution.stdout,
+      execution.stderr,
+      execution.exited,
+    ]);
+    if (diagnostic.trim()) log.warn('agent', 'agy-stderr', { chars: diagnostic.length });
+    if (execution.getError()) {
+      yield { type: 'error', message: 'AGY could not be started' };
+      return;
+    }
+    const parsed = parseAgyOutput(raw);
+    if (result.code !== 0) {
+      yield {
+        type: 'error',
+        message: result.signal
+          ? `AGY stopped by ${result.signal}`
+          : `AGY exited with code ${result.code ?? 'unknown'}`,
+      };
+      return;
+    }
+    if (parsed?.conversationId) {
+      sessionId = parsed.conversationId;
+      yield {
+        type: 'system',
+        sessionId,
+        model: `${AGY_MODEL_PREFIX}${opts.model}`,
+      };
+    }
+    if (parsed?.reply) yield { type: 'text', delta: parsed.reply };
+
+    if (parsed?.permissionRule) {
+      if (approvals >= MAX_PERMISSION_APPROVALS) {
+        yield { type: 'error', message: 'AGY requested too many permissions in one run.' };
+        return;
+      }
+      const approval = opts.createApproval();
+      yield {
+        type: 'ui_request',
+        request: {
+          id: approval.id,
+          method: 'confirm',
+          title: 'AGY permission approval',
+          message: [
+            'AGY needs this exact action:',
+            '```',
+            parsed.permissionRule,
+            '```',
+            'Approve to add it to the persistent whitelist and continue automatically.',
+          ].join('\n'),
+          confirmLabel: 'Approve',
+          denyLabel: 'Reject',
+          adminOnly: true,
+        },
+      };
+      const response = await approval.response;
+      if (opts.isStopped()) return;
+      if (!('confirmed' in response) || !response.confirmed) {
+        yield { type: 'text', delta: 'AGY permission rejected. Nothing was added to the whitelist.' };
+        yield { type: 'done', ...(sessionId ? { sessionId } : {}) };
+        return;
+      }
+      try {
+        await addAgyPermissionRule(parsed.permissionRule, opts.permissionSettingsPath);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        yield { type: 'error', message: `Could not save the AGY permission: ${message}` };
+        return;
+      }
+      approvals += 1;
+      yield {
+        type: 'ui_notice',
+        message: 'AGY permission saved. Continuing automatically.',
+        level: 'info',
+      };
+      prompt = 'The requested tool permission was approved and saved. Continue the previous task now.';
+      continue;
+    }
+
+    if (!parsed?.reply) {
+      yield { type: 'error', message: 'AGY returned no reply. Check the gateway logs for its diagnostic.' };
+      return;
+    }
+    yield { type: 'done', ...(sessionId ? { sessionId } : {}) };
     return;
   }
-  const parsed = parseAgyOutput(raw);
-  if (result.code !== 0) {
-    yield {
-      type: 'error',
-      message: result.signal
-        ? `AGY stopped by ${result.signal}`
-        : `AGY exited with code ${result.code ?? 'unknown'}`,
-    };
-    return;
-  }
-  if (parsed?.conversationId) {
-    yield {
-      type: 'system',
-      sessionId: parsed.conversationId,
-      model: `${AGY_MODEL_PREFIX}${model}`,
-    };
-  }
-  if (parsed?.reply) yield { type: 'text', delta: parsed.reply };
-  if (parsed?.permissionRule) {
-    yield { type: 'text', delta: agyPermissionApprovalMessage(parsed.permissionRule) };
-  }
-  if (!parsed?.reply && !parsed?.permissionRule) {
-    yield { type: 'error', message: 'AGY returned no reply. Check the gateway logs for its diagnostic.' };
-    return;
-  }
-  yield {
-    type: 'done',
-    ...(parsed.conversationId ? { sessionId: parsed.conversationId } : {}),
-  };
 }
 
 function outputFromValue(value: unknown): ParsedAgyOutput | undefined {
@@ -347,17 +470,6 @@ export async function addAgyPermissionRule(
   return added;
 }
 
-function agyPermissionApprovalMessage(rule: string): string {
-  return [
-    'AGY needs approval for this exact action.',
-    '',
-    'Approve it permanently as an administrator, then resend your request:',
-    '```',
-    `/agy allow ${rule}`,
-    '```',
-    'Matching future actions will be approved automatically. Broad shell or unsandboxed rules are not accepted.',
-  ].join('\n');
-}
 
 let permissionWrites: Promise<void | undefined> = Promise.resolve();
 

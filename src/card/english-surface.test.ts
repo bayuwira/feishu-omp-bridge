@@ -30,6 +30,15 @@ const config = {
 
 describe('English Lark surfaces', () => {
   it('renders built-in cards without Chinese text', () => {
+    const permissionCard = renderOmpUiRequestCard({
+      id: 'ui-1',
+      method: 'confirm',
+      title: 'AGY permission approval',
+      message: 'Allow write_file(cheatsheet.md)?',
+      confirmLabel: 'Approve',
+      denyLabel: 'Reject',
+      adminOnly: true,
+    });
     const cards = [
       statusCard({
         cwd: '/repo',
@@ -62,15 +71,17 @@ describe('English Lark surfaces', () => {
       }),
       modelSavedCard('openai/gpt-5.6-sol', false),
       modelFailureCard('Unknown model'),
-      renderOmpUiRequestCard({ id: 'ui-1', method: 'confirm', title: 'Continue?', message: 'Proceed?' }),
-      renderOmpUiResultCard('Continue?', 'submitted'),
+      permissionCard,
+      renderOmpUiResultCard('AGY permission approval', 'approved'),
+      renderOmpUiResultCard('AGY permission approval', 'rejected'),
       renderCard(markInterrupted(initialState)),
     ];
 
     for (const card of cards) {
       expect(JSON.stringify(card)).not.toMatch(HAN_CHARACTERS);
     }
-
+    expect(JSON.stringify(permissionCard)).toContain('Approve');
+    expect(JSON.stringify(permissionCard)).toContain('Reject');
     expect(renderText(markInterrupted(initialState))).not.toMatch(HAN_CHARACTERS);
   });
 });

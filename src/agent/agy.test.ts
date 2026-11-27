@@ -127,40 +127,76 @@ console.log(JSON.stringify({ response: 'AGY reply', conversation_id: 'conv-new',
     expect(events.at(-1)).toEqual({ type: 'done', sessionId: 'conv-new' });
   });
 
-  it('reports a code-zero denied action instead of a generic exit error', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'agy-denied-'));
+  it('persists an approved action and continues the AGY conversation automatically', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agy-approval-'));
     const binary = join(dir, 'fake-agy');
+    const settings = join(dir, 'settings.json');
     await writeFile(binary, `#!/usr/bin/env node
-console.log(JSON.stringify({
-  event: 'step_update',
-  step_update: {
-    state: 'ERROR',
-    step_type: 'tool',
-    tool_name: 'write_file',
-    tool_info: { parameters: { Path: 'cheatsheet.md' } },
-  },
-}));
-console.log(JSON.stringify({
-  event: 'result',
-  result: {
-    conversation_id: 'conv-denied',
-    status: 'SUCCESS',
-    response: '',
-    denied_actions: [{ action: 'write_file', display_name: 'Write file' }],
-  },
-}));
+const fs = require('node:fs');
+const countPath = 'count.txt';
+const count = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, 'utf8')) + 1 : 1;
+fs.writeFileSync(countPath, String(count));
+if (count === 1) {
+  console.log(JSON.stringify({
+    event: 'step_update',
+    step_update: {
+      state: 'ERROR',
+      step_type: 'tool',
+      tool_name: 'write_file',
+      tool_info: { parameters: { Path: 'cheatsheet.md' } },
+    },
+  }));
+  console.log(JSON.stringify({
+    event: 'result',
+    result: {
+      conversation_id: 'conv-denied',
+      status: 'SUCCESS',
+      response: '',
+      denied_actions: [{ action: 'write_file', display_name: 'Write file' }],
+    },
+  }));
+} else {
+  fs.writeFileSync('resume-args.json', JSON.stringify(process.argv.slice(2)));
+  console.log(JSON.stringify({
+    event: 'result',
+    result: { conversation_id: 'conv-denied', status: 'SUCCESS', response: 'Task completed' },
+  }));
+}
 `);
     await chmod(binary, 0o755);
 
-    const run = new AgyAdapter({ binary }).run({ prompt: 'write it', cwd: dir });
-    const events = [];
-    for await (const event of run.events) events.push(event);
-
-    expect(events).toContainEqual({
-      type: 'text',
-      delta: expect.stringContaining('/agy allow write_file(cheatsheet.md)'),
+    const run = new AgyAdapter({ binary, permissionSettingsPath: settings }).run({
+      prompt: 'write it',
+      cwd: dir,
     });
+    const iterator = run.events[Symbol.asyncIterator]();
+    const events = [];
+    let requestId = '';
+    while (!requestId) {
+      const next = await iterator.next();
+      expect(next.done).toBe(false);
+      events.push(next.value);
+      if (next.value?.type === 'ui_request') {
+        requestId = next.value.request.id;
+        expect(next.value.request).toMatchObject({
+          confirmLabel: 'Approve',
+          denyLabel: 'Reject',
+          adminOnly: true,
+        });
+      }
+    }
+    expect(run.respondToUi?.(requestId, { confirmed: true })).toBe(true);
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) break;
+      events.push(next.value);
+    }
+
+    expect(events).toContainEqual({ type: 'text', delta: 'Task completed' });
     expect(events.at(-1)).toEqual({ type: 'done', sessionId: 'conv-denied' });
-    expect(events.some((event) => event.type === 'error')).toBe(false);
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
+      permissions: { allow: ['write_file(cheatsheet.md)'] },
+    });
+    expect(JSON.parse(await readFile(join(dir, 'resume-args.json'), 'utf8'))).toContain('--conversation');
   });
 });

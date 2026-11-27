@@ -4,7 +4,7 @@ import type { ActiveRuns } from '../bot/active-runs';
 import type { ChatModeCache } from '../bot/chat-mode-cache';
 import type { PendingQueue } from '../bot/pending-queue';
 import { runCommandHandler, type CommandContext, type Controls } from '../commands';
-import { isChatAllowed, isUserAllowed } from '../config/schema';
+import { isAdmin, isChatAllowed, isUserAllowed } from '../config/schema';
 import { log } from '../core/logger';
 import type { SessionStore } from '../session/store';
 import { updateManagedCard } from './managed';
@@ -198,11 +198,22 @@ async function respondToOmpUi(
   const title = ompUiTitle(payload);
   const response = responseFromOmpUiAction(payload, formValue);
   const targetScope = typeof payload.scope === 'string' ? payload.scope : scope;
+  if (payload.adminOnly === true && !isAdmin(deps.controls.cfg, deps.evt.operator.openId)) {
+    log.info('cardAction', 'agent-ui-admin-deny', {
+      scope: targetScope,
+      operator: deps.evt.operator.openId.slice(-6),
+    });
+    return;
+  }
   const submitted = Boolean(requestId && response && deps.activeRuns.respondToUi(targetScope, requestId, response));
   const status = submitted
-    ? response && 'cancelled' in response
-      ? 'cancelled'
-      : 'submitted'
+    ? response && 'confirmed' in response
+      ? response.confirmed
+        ? 'approved'
+        : 'rejected'
+      : response && 'cancelled' in response
+        ? 'cancelled'
+        : 'submitted'
     : 'unavailable';
 
   log.info('cardAction', 'omp-ui', { scope: targetScope, requestId, submitted, status });

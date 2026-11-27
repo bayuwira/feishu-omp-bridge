@@ -1,6 +1,6 @@
 export type AgentUiRequest =
   | { id: string; method: 'select'; title: string; options: string[]; timeout?: number }
-  | { id: string; method: 'confirm'; title: string; message: string; timeout?: number }
+  | { id: string; method: 'confirm'; title: string; message: string; timeout?: number; confirmLabel?: string; denyLabel?: string; adminOnly?: boolean }
   | { id: string; method: 'input'; title: string; placeholder?: string; timeout?: number }
   | { id: string; method: 'editor'; title: string; prefill?: string; promptStyle?: boolean };
 

@@ -49,8 +49,8 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
     elements.push({
       tag: 'action',
       actions: [
-        button('Confirm', 'primary', callbackValue(request, 'confirm', scope)),
-        button('No', 'default', callbackValue(request, 'deny', scope)),
+        button(request.confirmLabel ?? 'Confirm', 'primary', callbackValue(request, 'confirm', scope)),
+        button(request.denyLabel ?? 'No', 'default', callbackValue(request, 'deny', scope)),
         button('Cancel', 'danger', callbackValue(request, 'cancel', scope)),
       ],
     });
@@ -86,17 +86,24 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
     ], scope));
   }
 
-  return shell('Waiting for OMP interaction', elements);
+  return shell('Waiting for agent interaction', elements);
 }
 
-export function renderOmpUiResultCard(title: string, status: 'submitted' | 'cancelled' | 'unavailable'): object {
+export function renderOmpUiResultCard(
+  title: string,
+  status: 'submitted' | 'approved' | 'rejected' | 'cancelled' | 'unavailable',
+): object {
   const text =
-    status === 'submitted'
-      ? '✅ Submitted to OMP.'
-      : status === 'cancelled'
-        ? 'Cancelled. OMP will handle this as a cancellation.'
-        : '⚠️ The current OMP run has ended, so this interaction is no longer available.';
-  return shell('OMP interaction completed', [markdown(`🧩 **${escapeMd(title)}**`), markdown(text)]);
+    status === 'approved'
+      ? '✅ Approved and saved. The agent is continuing automatically.'
+      : status === 'rejected'
+        ? 'Rejected. Nothing was added to the whitelist.'
+        : status === 'submitted'
+          ? '✅ Submitted to the agent.'
+          : status === 'cancelled'
+            ? 'Cancelled. The agent will handle this as a cancellation.'
+            : '⚠️ The current agent run has ended, so this interaction is no longer available.';
+  return shell('Agent interaction completed', [markdown(`🧩 **${escapeMd(title)}**`), markdown(text)]);
 }
 
 function form(request: AgentUiRequest, elements: object[], scope?: string): object {
@@ -169,6 +176,7 @@ function callbackValue(request: AgentUiRequest, action: string, scope?: string):
     method: request.method,
     title: request.title,
     action,
+    ...(request.method === 'confirm' && request.adminOnly === true ? { adminOnly: true } : {}),
     ...(scope ? { scope } : {}),
   };
 }
@@ -176,13 +184,13 @@ function callbackValue(request: AgentUiRequest, action: string, scope?: string):
 function introText(request: AgentUiRequest): string {
   switch (request.method) {
     case 'select':
-      return 'OMP needs you to select an option.';
+      return 'The agent needs you to select an option.';
     case 'confirm':
-      return 'OMP needs you to confirm whether to continue.';
+      return 'The agent needs you to confirm whether to continue.';
     case 'input':
-      return 'OMP needs text input.';
+      return 'The agent needs text input.';
     case 'editor':
-      return request.promptStyle ? 'OMP needs you to edit the outgoing prompt.' : 'OMP needs multiline text input.';
+      return request.promptStyle ? 'The agent needs you to edit the outgoing prompt.' : 'The agent needs multiline text input.';
   }
 }
 
