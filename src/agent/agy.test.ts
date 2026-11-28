@@ -110,10 +110,36 @@ describe('AGY model integration', () => {
     });
   });
 
-  it('rejects unsandboxed and broad shell permission rules', () => {
+  it('derives an unsandboxed rule when AGY denies an unsandboxed command', () => {
+    const raw = [
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          state: 'ACTIVE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { parameters: { CommandLine: 'lark-cli im +chat-search --as user' } },
+        },
+      }),
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-unsandboxed',
+          status: 'SUCCESS',
+          response: '',
+          denied_actions: [{ action: 'unsandboxed', display_name: 'Bash' }],
+        },
+      }),
+    ].join('\n');
+
+    expect(parseAgyOutput(raw)?.permissionRule).toBe('unsandboxed(lark-cli im +chat-search --as user)');
+  });
+
+  it('rejects broad shell permission rules but accepts exact unsandboxed rules', () => {
     expect(isValidAgyPermissionRule('command(pwd && ls -la)')).toBe(true);
     expect(isValidAgyPermissionRule('command(bash)')).toBe(false);
-    expect(isValidAgyPermissionRule('unsandboxed(lark-cli)')).toBe(false);
+    expect(isValidAgyPermissionRule('unsandboxed(bash -c "id")')).toBe(false);
+    expect(isValidAgyPermissionRule('unsandboxed(lark-cli im +chat-search)')).toBe(true);
   });
 
   it('persists an approved rule without replacing existing AGY settings', async () => {

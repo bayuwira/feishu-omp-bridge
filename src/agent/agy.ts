@@ -451,6 +451,7 @@ function outputFromValue(value: unknown): ParsedAgyOutput | undefined {
 
 function permissionRuleFromValues(values: readonly unknown[]): string | undefined {
   let denied = false;
+  let unsandboxed = false;
   let candidate: { name: string; parameters: Record<string, unknown> } | undefined;
 
   for (const value of values) {
@@ -458,7 +459,10 @@ function permissionRuleFromValues(values: readonly unknown[]): string | undefine
     if (!record) continue;
     const result = asRecord(record.result);
     const deniedActions = result?.denied_actions ?? record.denied_actions;
-    if (Array.isArray(deniedActions) && deniedActions.length > 0) denied = true;
+    if (Array.isArray(deniedActions) && deniedActions.length > 0) {
+      denied = true;
+      if (deniedActions.some((entry) => asRecord(entry)?.action === 'unsandboxed')) unsandboxed = true;
+    }
 
     const update = asRecord(record.step_update);
     const info = asRecord(update?.tool_info);
@@ -469,11 +473,15 @@ function permissionRuleFromValues(values: readonly unknown[]): string | undefine
     }
   }
   if (!denied || !candidate) return undefined;
-  return permissionRuleForTool(candidate.name, candidate.parameters);
+  return permissionRuleForTool(candidate.name, candidate.parameters, unsandboxed);
 }
 
-function permissionRuleForTool(name: string, parameters: Record<string, unknown>): string | undefined {
-  const permission = name === 'run_command' ? 'command' : name;
+function permissionRuleForTool(
+  name: string,
+  parameters: Record<string, unknown>,
+  unsandboxed = false,
+): string | undefined {
+  const permission = name === 'run_command' ? (unsandboxed ? 'unsandboxed' : 'command') : name;
   const preferredKeys =
     name === 'run_command'
       ? ['CommandLine', 'command', 'cmd']
@@ -497,8 +505,7 @@ export function isValidAgyPermissionRule(rule: string): boolean {
   return (
     trimmed.length <= 2000 &&
     !/[\r\n\0`]/.test(trimmed) &&
-    !/^unsandboxed\(/i.test(trimmed) &&
-    !/^command\((?:bash|sh|zsh|fish)(?:\s|\))/i.test(trimmed) &&
+    !/^(?:command|unsandboxed)\((?:bash|sh|zsh|fish)(?:\s|\))/i.test(trimmed) &&
     /^[A-Za-z_][A-Za-z0-9_-]*\(.+\)$/.test(trimmed)
   );
 }
