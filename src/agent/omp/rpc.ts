@@ -23,11 +23,18 @@ interface OmpMessage {
   errorMessage?: string;
 }
 
+interface OmpContextUsage {
+  tokens?: number;
+  contextWindow?: number;
+  percent?: number;
+}
+
 interface OmpState {
   sessionId?: string;
   model?: OmpModel;
   agentInvoked?: boolean;
   todoPhases?: unknown;
+  contextUsage?: OmpContextUsage;
 }
 
 interface OmpAssistantEvent {
@@ -198,12 +205,24 @@ function* translateResponse(frame: OmpFrame): Generator<AgentEvent> {
   const sessionId = typeof frame.data.sessionId === 'string' ? frame.data.sessionId : undefined;
   const model = formatModel(frame.data.model);
   const todoPhases = parseTodoPhases(frame.data.todoPhases);
-  if (sessionId || model || todoPhases.length > 0) {
+  const rawContext = frame.data.contextUsage;
+  const contextUsage =
+    typeof rawContext?.tokens === 'number' &&
+    typeof rawContext.contextWindow === 'number' &&
+    typeof rawContext.percent === 'number'
+      ? {
+          tokens: rawContext.tokens,
+          contextWindow: rawContext.contextWindow,
+          percent: rawContext.percent,
+        }
+      : undefined;
+  if (sessionId || model || todoPhases.length > 0 || contextUsage) {
     yield {
       type: 'system',
       sessionId,
       model,
       ...(todoPhases.length > 0 ? { todoPhases } : {}),
+      ...(contextUsage ? { contextUsage } : {}),
     };
   }
 }

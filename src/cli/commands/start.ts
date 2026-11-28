@@ -1,5 +1,6 @@
 import dns from 'node:dns';
 import { createInterface } from 'node:readline';
+import { join } from 'node:path';
 import pkg from '../../../package.json';
 import { OmpAdapter } from '../../agent';
 import { startChannel, type BridgeChannel } from '../../bot/channel';
@@ -11,6 +12,7 @@ import type { AppConfig } from '../../config/schema';
 import {
   getOmpBinary,
   getOmpSessionDir,
+  getRouterStateDir,
   getOmpThinking,
   getOmpTools,
   isComplete,
@@ -95,7 +97,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
     process.exit(1);
   }
 
-  const sessions = new SessionStore();
+  const sessions = new SessionStore(join(getRouterStateDir(cfg), 'lark-sessions.json'));
   await sessions.load();
   const workspaces = new WorkspaceStore();
   await workspaces.load();

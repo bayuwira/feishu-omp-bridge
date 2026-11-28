@@ -37,6 +37,7 @@ describe('translateOmpFrame', () => {
           name: 'Lark controls',
           tasks: [{ content: 'Show model', status: 'in_progress' }],
         }],
+        contextUsage: { tokens: 60_384, contextWindow: 272_000, percent: 22.2 },
       },
     })).toEqual([{
       type: 'system',
@@ -46,6 +47,7 @@ describe('translateOmpFrame', () => {
         name: 'Lark controls',
         tasks: [{ content: 'Show model', status: 'in_progress' }],
       }],
+      contextUsage: { tokens: 60_384, contextWindow: 272_000, percent: 22.2 },
     }]);
   });
 

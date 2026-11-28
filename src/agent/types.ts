@@ -71,8 +71,15 @@ export interface AgentTodoPhase {
   tasks: AgentTodoTask[];
 }
 
+export interface AgentContextUsage {
+  tokens: number;
+  contextWindow: number;
+  /** Percentage of the context window already consumed. */
+  percent: number;
+}
+
 export type AgentEvent =
-  | { type: 'system'; sessionId?: string; cwd?: string; model?: string; todoPhases?: AgentTodoPhase[] }
+  | { type: 'system'; sessionId?: string; cwd?: string; model?: string; todoPhases?: AgentTodoPhase[]; contextUsage?: AgentContextUsage }
   | { type: 'text'; delta: string }
   | { type: 'thinking'; delta: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
@@ -134,4 +141,5 @@ export interface AgentAdapter {
   readonly displayName: string;
   isAvailable(): Promise<boolean>;
   run(opts: AgentRunOptions): AgentRun;
+  compactSession?(opts: { sessionId: string; cwd: string }): Promise<void>;
 }

@@ -104,6 +104,7 @@ export async function handleCardAction(deps: CardDispatchDeps): Promise<void> {
     sessions: deps.sessions,
     workspaces: deps.workspaces,
     activeRuns: deps.activeRuns,
+    pending: deps.pending,
     agent: deps.agent,
     controls: deps.controls,
     formValue,

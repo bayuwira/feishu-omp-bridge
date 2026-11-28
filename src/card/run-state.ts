@@ -42,6 +42,7 @@ export interface RunState {
   idleTimeoutMinutes?: number;
   model?: string;
   usage?: RunUsage;
+  contextUsage?: { tokens: number; contextWindow: number; percent: number };
   elapsedMs?: number;
   activity?: { toolId: string; text: string };
   todo?: string;
@@ -67,13 +68,15 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
   switch (evt.type) {
     case 'system': {
       const todo = evt.todoPhases?.length ? renderTodoPhases(evt.todoPhases) : state.todo;
-      if (!evt.model && todo === state.todo) return state;
+      if (!evt.model && todo === state.todo && !evt.contextUsage) return state;
       return {
         ...state,
         ...(evt.model ? { model: evt.model } : {}),
         ...(todo ? { todo } : {}),
+        ...(evt.contextUsage ? { contextUsage: evt.contextUsage } : {}),
       };
     }
+
 
     case 'usage':
       if (

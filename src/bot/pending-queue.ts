@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { NormalizedMessage } from '@larksuiteoapi/node-sdk';
 import { log } from '../core/logger';
 
@@ -6,60 +8,93 @@ interface PendingEntry {
   timer?: NodeJS.Timeout;
 }
 
+interface StoredQueue {
+  scopes?: Record<string, NormalizedMessage[]>;
+}
+
 export type FlushHandler = (scope: string, batch: NormalizedMessage[]) => void;
 
 /**
- * Per-scope debounce queue. `scope` is the session scope string (typically
- * `chatId` for p2p / regular group, `chatId:threadId` for topic groups).
- * Accumulates messages within the same scope inside a quiet window, then
- * flushes as a single batch.
- *
- * `block(scope)` pauses the debounce timer while an agent run is active on
- * that scope — pushed messages still accumulate but no flush fires until
- * `unblock(scope)`, which arms a fresh quiet window.
- *
- * Commands should bypass this queue — they're cheap and should be responsive.
+ * File-backed per-scope FIFO debounce queue. One scope is one Lark thread.
+ * Messages in a scope run strictly sequentially; independent scopes are
+ * limited separately by ProcessPool.
  */
 export class PendingQueue {
   private readonly map = new Map<string, PendingEntry>();
   private readonly blocked = new Set<string>();
-  private readonly delayMs: number;
-  private readonly onFlush: FlushHandler;
+  private saving: Promise<void> = Promise.resolve();
+  private started = false;
 
-  constructor(delayMs: number, onFlush: FlushHandler) {
-    this.delayMs = delayMs;
-    this.onFlush = onFlush;
+  constructor(
+    private readonly delayMs: number,
+    private readonly onFlush: FlushHandler,
+    private readonly path?: string,
+  ) {}
+
+  async load(): Promise<void> {
+    if (!this.path) return;
+    try {
+      const parsed = JSON.parse(await readFile(this.path, 'utf8')) as StoredQueue;
+      for (const [scope, messages] of Object.entries(parsed.scopes ?? {})) {
+        const valid = messages.filter(isStoredMessage);
+        if (valid.length > 0) this.map.set(scope, { messages: valid });
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  /** Start timers only after the Lark transport is connected. */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    for (const [scope, entry] of this.map) {
+      if (!this.blocked.has(scope)) entry.timer = this.armTimer(scope);
+    }
   }
 
   push(scope: string, msg: NormalizedMessage): number {
     const existing = this.map.get(scope);
     if (existing) {
-      if (existing.timer) clearTimeout(existing.timer);
+      clearTimeout(existing.timer);
       existing.messages.push(msg);
-      existing.timer = this.blocked.has(scope) ? undefined : this.armTimer(scope);
+      existing.timer =
+        this.started && !this.blocked.has(scope) ? this.armTimer(scope) : undefined;
+      this.schedulePersist();
       return existing.messages.length;
     }
     this.map.set(scope, {
       messages: [msg],
-      timer: this.blocked.has(scope) ? undefined : this.armTimer(scope),
+      timer:
+        this.started && !this.blocked.has(scope) ? this.armTimer(scope) : undefined,
     });
+    this.schedulePersist();
     return 1;
+  }
+
+  size(scope: string): number {
+    return this.map.get(scope)?.messages.length ?? 0;
   }
 
   cancel(scope: string): NormalizedMessage[] {
     const entry = this.map.get(scope);
     if (!entry) return [];
-    if (entry.timer) clearTimeout(entry.timer);
+    clearTimeout(entry.timer);
     this.map.delete(scope);
+    this.schedulePersist();
     return entry.messages;
   }
 
-  cancelAll(): void {
+  /** Stop timers but preserve queued messages for the next process start. */
+  async close(): Promise<void> {
+    this.started = false;
     for (const entry of this.map.values()) {
       if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = undefined;
     }
-    this.map.clear();
     this.blocked.clear();
+    this.schedulePersist();
+    await this.saving;
   }
 
   /** Pause the debounce timer; pushed messages keep accumulating. */
@@ -80,8 +115,8 @@ export class PendingQueue {
     this.blocked.delete(scope);
     const entry = this.map.get(scope);
     log.info('queue', 'unblocked', { scope, queued: entry?.messages.length ?? 0 });
-    if (!entry || entry.messages.length === 0) return;
-    if (entry.timer) clearTimeout(entry.timer);
+    if (!this.started || !entry || entry.messages.length === 0) return;
+    clearTimeout(entry.timer);
     entry.timer = this.armTimer(scope);
   }
 
@@ -93,10 +128,36 @@ export class PendingQueue {
     const entry = this.map.get(scope);
     if (!entry) return;
     this.map.delete(scope);
+    this.schedulePersist();
     try {
       this.onFlush(scope, entry.messages);
     } catch (err) {
       log.fail('queue', err, { scope, batchSize: entry.messages.length });
     }
   }
+
+  private schedulePersist(): void {
+    if (!this.path) return;
+    const scopes = Object.fromEntries(
+      [...this.map].map(([scope, entry]) => [scope, entry.messages]),
+    );
+    this.saving = this.saving
+      .then(async () => {
+        await mkdir(dirname(this.path!), { recursive: true });
+        await writeFile(this.path!, `${JSON.stringify({ scopes }, null, 2)}\n`, 'utf8');
+      })
+      .catch((err: unknown) => log.fail('queue', err, { step: 'persist' }));
+  }
+}
+
+function isStoredMessage(value: unknown): value is NormalizedMessage {
+  if (!value || typeof value !== 'object') return false;
+  const msg = value as Partial<NormalizedMessage>;
+  return (
+    typeof msg.messageId === 'string' &&
+    typeof msg.chatId === 'string' &&
+    typeof msg.senderId === 'string' &&
+    typeof msg.content === 'string' &&
+    Array.isArray(msg.resources)
+  );
 }

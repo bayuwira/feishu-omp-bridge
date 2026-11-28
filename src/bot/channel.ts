@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type {
   LarkChannel,
   LarkChannelOptions,
@@ -27,7 +28,9 @@ import {
   getAgyBinary,
   getOmpModel,
   getMaxConcurrentRuns,
+  getCommandPrefixes,
   getMessageReplyMode,
+  getRouterStateDir,
   getRequireMentionInGroup,
   getRunIdleTimeoutMs,
   getShowToolCalls,
@@ -47,6 +50,7 @@ import { createFeishuHostIntegration } from './feishu-host';
 import { expandInteractiveCard } from './interactive-card';
 import { startKeepalive } from './keepalive';
 import { configureNetwork } from './network-config';
+import { EventDeduper, eventKeyForMessage } from './event-deduper';
 import { PendingQueue } from './pending-queue';
 import { ProcessPool } from './process-pool';
 import { fetchQuotedContext, renderQuotedBlock, type QuotedContext } from './quote';
@@ -140,6 +144,10 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   // Concurrency cap — reads `preferences.maxConcurrentRuns` on each acquire,
   // so /config bumps take effect for the next run.
   const pool = new ProcessPool(() => getMaxConcurrentRuns(controls.cfg));
+  const routerStateDir = getRouterStateDir(cfg);
+  const deduper = new EventDeduper(join(routerStateDir, 'lark-events.json'));
+  await deduper.load();
+  const workingReactions = new Map<string, { reactionId: string; scope: string }>();
 
   // Apply network-layer overrides (HTTP timeout + proxy from env). Idempotent;
   // safe to call on every startChannel (used by /account change hot-reload too).
@@ -201,7 +209,6 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     pending.block(scope);
     void withTrace({ chatId: firstMsg.chatId }, async () => {
       log.info('flush', 'start', { scope, batchSize: batch.length });
-      // Pool slot acquired here, released in finally. Across-the-bridge cap.
       const release = await pool.acquire();
       try {
         const mode = await chatModeCache.resolve(channel, firstMsg.chatId);
@@ -216,16 +223,19 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           controls,
           scope,
           mode,
+          workingReactions,
         });
       } catch (err) {
         log.fail('flush', err);
+        await clearWorkingReactions(channel, workingReactions, scope);
       } finally {
         release();
         pending.unblock(scope);
         log.info('flush', 'end');
       }
     });
-  });
+  }, join(routerStateDir, 'lark-queue.json'));
+  await pending.load();
 
   // Counter for stdout reconnect escalation; reset on `reconnected`.
   let consecutiveReconnects = 0;
@@ -244,6 +254,8 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
           msg,
           controls,
           chatModeCache,
+          deduper,
+          workingReactions,
         }),
       ).catch((err) => log.fail('intake', err));
     },
@@ -307,6 +319,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   });
 
   await channel.connect();
+  pending.start();
 
   const identity = channel.botIdentity;
   log.info('ws', 'connected', {
@@ -335,10 +348,14 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     channel,
     disconnect: async () => {
       keepalive.stop();
-      pending.cancelAll();
+      await pending.close();
       await channel.disconnect();
       await activeRuns.stopAll();
-      await Promise.allSettled([sessions.flush(), workspaces.flush()]);
+      await Promise.allSettled([
+        sessions.flush(),
+        workspaces.flush(),
+        deduper.flush(),
+      ]);
     },
   };
 }
@@ -351,6 +368,8 @@ interface IntakeDeps {
   activeRuns: ActiveRuns;
   media: MediaCache;
   pending: PendingQueue;
+  deduper: EventDeduper;
+  workingReactions: Map<string, { reactionId: string; scope: string }>;
   msg: NormalizedMessage;
   controls: Controls;
   chatModeCache: ChatModeCache;
@@ -365,6 +384,8 @@ async function intakeMessage(deps: IntakeDeps): Promise<void> {
     activeRuns,
     media,
     pending,
+    deduper,
+    workingReactions,
     msg,
     controls,
     chatModeCache,
@@ -406,44 +427,63 @@ async function intakeMessage(deps: IntakeDeps): Promise<void> {
     return;
   }
 
-  // Group-mention policy. p2p is always unrestricted; in groups (regular and
-  // topic) we drop messages that don't @bot when the user has opted into the
-  // quiet-by-default behavior. Slash commands are NOT exempt — the user
-  // chose strict mode so the group stays uniformly quiet unless mentioned.
-  // @全员 is already filtered by SDK (`respondToMentionAll: false`), so any
-  // event reaching here is either targeted or undirected chatter.
-  if (
-    msg.chatType !== 'p2p' &&
-    getRequireMentionInGroup(controls.cfg) &&
-    !msg.mentionedBot
-  ) {
-    log.info('intake', 'skip-no-mention', { scope, chatType: msg.chatType });
+  const eventKey = eventKeyForMessage(msg);
+  if (!deduper.accept(eventKey)) {
+    log.info('intake', 'skip-duplicate', { scope, eventKey });
     return;
   }
 
+  // Top-level group posts need an explicit @mention or configured routing
+  // prefix. Once a thread exists, every reply resumes that thread without
+  // another mention. Unknown threads are allowed and bootstrap from the root.
+  const isThreadReply = Boolean(msg.threadId);
+  const hasCommandPrefix = getCommandPrefixes(controls.cfg).some((prefix) => {
+    const content = msg.content.trimStart();
+    return content === prefix || content.startsWith(`${prefix} `);
+  });
+  if (
+    msg.chatType !== 'p2p' &&
+    getRequireMentionInGroup(controls.cfg) &&
+    !msg.mentionedBot &&
+    !isThreadReply &&
+    !hasCommandPrefix
+  ) {
+    log.info('intake', 'skip-no-mention-or-prefix', { scope, chatType: msg.chatType });
+    return;
+  }
+
+  const routedMsg: NormalizedMessage = msg.mentionedBot
+    ? { ...msg, content: stripLeadingBotMention(msg.content, channel.botIdentity?.name) }
+    : msg;
+
   const handled = await tryHandleCommand({
     channel,
-    msg,
+    msg: routedMsg,
     scope,
     chatMode,
     sessions,
     workspaces,
     agent,
     activeRuns,
+    pending,
     controls,
   });
   if (handled) {
     const dropped = pending.cancel(scope);
+    await clearWorkingReactions(channel, workingReactions, scope);
     log.info('intake', 'command', { scope, droppedPending: dropped.length });
     return;
   }
 
-  if (await submitToActiveRun({ channel, activeRuns, media, msg, scope })) {
+  const reactionId = await addWorkingReaction(channel, routedMsg.messageId);
+  if (reactionId) workingReactions.set(routedMsg.messageId, { reactionId, scope });
+
+  if (await submitToActiveRun({ channel, activeRuns, media, msg: routedMsg, scope })) {
     log.info('intake', 'submitted-active-run', { scope });
     return;
   }
 
-  const size = pending.push(scope, msg);
+  const size = pending.push(scope, routedMsg);
   log.info('intake', 'queued', { scope, queueSize: size, debounceMs: DEBOUNCE_MS });
 }
 
@@ -486,6 +526,7 @@ interface RunBatchDeps {
   controls: Controls;
   scope: string;
   mode: ChatMode;
+  workingReactions: Map<string, { reactionId: string; scope: string }>;
 }
 
 interface AgentStreamHooks {
@@ -505,6 +546,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     controls,
     scope,
     mode,
+    workingReactions,
   } = deps;
   if (batch.length === 0) return;
   const firstMsg = batch[0];
@@ -536,6 +578,9 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
         .filter((id): id is string => Boolean(id) && !batchIds.has(id!)),
     ),
   ];
+  if (!sessions.getRaw(scope)?.sessionId && threadId && !quoteTargets.includes(threadId)) {
+    quoteTargets.unshift(threadId);
+  }
   const quotes: QuotedContext[] = [];
   for (const targetId of quoteTargets) {
     const q = await fetchQuotedContext(channel, targetId);
@@ -552,7 +597,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const prompt = buildPrompt(batch, attachments, quotes);
   log.info('prompt', 'built', { promptChars: prompt.length, quotes: quotes.length });
 
-  const cwd = workspaces.cwdFor(scope) ?? homedir();
+  const cwd = workspaces.cwdFor(scope) ?? workspaces.cwdFor(chatId) ?? homedir();
   const selectedModel = sessions.getModel(scope) ?? getOmpModel(controls.cfg);
   const sessionAgentId = isAgyModel(selectedModel) ? 'agy' : 'omp';
   const resumeFrom = sessions.resumeFor(scope, cwd, sessionAgentId);
@@ -624,7 +669,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   // (`pendingReplyTargets`), the current streaming card is finalized and the
   // follow-up's answer opens a fresh one, threaded to the follow-up message
   // instead of appending to the previous reply.
-  const threadOpts = mode === 'topic' && threadId ? { replyInThread: true } : {};
+  const threadOpts = mode !== 'p2p' ? { replyInThread: true } : {};
 
   interface StreamCtrl {
     setContent(content: string): Promise<void>;
@@ -708,6 +753,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     idleTimeoutMinutes: live.idleTimeoutMinutes,
     model: live.model,
     usage: live.usage,
+    contextUsage: live.contextUsage,
     elapsedMs: live.elapsedMs,
     activity: live.activity,
     todo: live.todo,
@@ -797,7 +843,13 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
           existing.title = request.title;
           return;
         }
-        const sent = await sendManagedCard(channel, chatId, renderOmpUiRequestCard(request, scope), lastMsg.messageId);
+        const sent = await sendManagedCard(
+          channel,
+          chatId,
+          renderOmpUiRequestCard(request, scope),
+          lastMsg.messageId,
+          mode !== 'p2p',
+        );
         uiCards.set(request.id, { messageId: sent.messageId, title: request.title });
       } catch (err) {
         log.fail('omp-ui', err, { scope, requestId: request.id, method: request.method });
@@ -813,14 +865,6 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       }
     },
   };
-
-  // For non-card modes OMP's output doesn't surface visually until either
-  // a first streamed token (markdown mode) or the whole run ends (text mode).
-  // Add a "Typing" reaction to the triggering message as an instant ack;
-  // remove it in finally. Card mode has a visible "正在思考…" footer the
-  // moment the initial card lands, so the extra reaction would be redundant.
-  const reactionId =
-    replyMode === 'card' ? undefined : await addWorkingReaction(channel, lastMsg.messageId);
 
   try {
     if (replyMode === 'card' || replyMode === 'markdown') {
@@ -852,17 +896,15 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
         finalState = live;
       }, runInitialState, uiHooks);
       const body = renderText(filterForPrefs(finalState));
-      if (body.trim()) {
-        await channel.send(chatId, { markdown: body }, { replyTo: lastMsg.messageId, ...threadOpts });
+      for (const chunk of chunkText(body)) {
+        await channel.send(chatId, { markdown: chunk }, { replyTo: lastMsg.messageId, ...threadOpts });
       }
     }
   } catch (err) {
     log.fail('stream', err);
   } finally {
     activeRuns.unregister(scope, run);
-    if (reactionId) {
-      await removeReaction(channel, lastMsg.messageId, reactionId);
-    }
+    await clearWorkingReactions(channel, workingReactions, scope);
   }
 }
 
@@ -1122,5 +1164,40 @@ function stripAttachmentRefs(text: string, fileKeys: string[]): string {
     out = out.replace(new RegExp(`!?\\[[^\\]]*\\]\\(${escaped}\\)`, 'g'), '');
   }
   return out.replace(/\n{3,}/g, '\n\n');
+}
+
+export function stripLeadingBotMention(content: string, botName?: string): string {
+  let cleaned = content.replace(
+    /^\s*(?:<at\b[^>]*>.*?<\/at>|@_user_\d+)\s*/i,
+    '',
+  );
+  if (botName) {
+    const escapedName = botName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    cleaned = cleaned.replace(new RegExp(`^\\s*@${escapedName}\\s*`, 'i'), '');
+  }
+  return cleaned.trimStart();
+}
+
+export function chunkText(content: string, maxChars = 12_000): string[] {
+  if (!content.trim()) return [];
+  const chunks: string[] = [];
+  for (let offset = 0; offset < content.length; offset += maxChars) {
+    chunks.push(content.slice(offset, offset + maxChars));
+  }
+  return chunks;
+}
+
+async function clearWorkingReactions(
+  channel: LarkChannel,
+  reactions: Map<string, { reactionId: string; scope: string }>,
+  scope: string,
+): Promise<void> {
+  const removals: Promise<void>[] = [];
+  for (const [messageId, entry] of reactions) {
+    if (entry.scope !== scope) continue;
+    reactions.delete(messageId);
+    removals.push(removeReaction(channel, messageId, entry.reactionId));
+  }
+  await Promise.allSettled(removals);
 }
 

@@ -29,6 +29,7 @@ export async function sendManagedCard(
   chatId: string,
   card: object,
   replyTo?: string,
+  replyInThread = false,
 ): Promise<ManagedCardSendResult> {
   const created = await channel.rawClient.cardkit.v1.card.create({
     data: { type: 'card_json', data: JSON.stringify(card) },
@@ -43,7 +44,11 @@ export async function sendManagedCard(
   if (replyTo) {
     const sent = await channel.rawClient.im.v1.message.reply({
       path: { message_id: replyTo },
-      data: { msg_type: 'interactive', content },
+      data: {
+        msg_type: 'interactive',
+        content,
+        ...(replyInThread ? { reply_in_thread: true } : {}),
+      },
     });
     messageId = (sent as { data?: { message_id?: string } }).data?.message_id;
   } else {

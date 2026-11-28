@@ -1,5 +1,6 @@
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { LarkChannel, NormalizedMessage } from '@larksuiteoapi/node-sdk';
 import type { AgentAdapter } from '../agent/types';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../agent/agy';
 import { listOmpModels, resolveOmpModel } from '../agent/omp/models';
 import type { ActiveRuns } from '../bot/active-runs';
+import type { PendingQueue } from '../bot/pending-queue';
 import {
   accountCurrentCard,
   accountFailureCard,
@@ -34,6 +36,7 @@ import {
   getMessageReplyMode,
   getOmpBinary,
   getOmpModel,
+  getOmpSessionDir,
   getRequireMentionInGroup,
   getRunIdleTimeoutMs,
   getShowToolCalls,
@@ -90,6 +93,7 @@ export interface CommandContext {
   workspaces: WorkspaceStore;
   agent: AgentAdapter;
   activeRuns: ActiveRuns;
+  pending: PendingQueue;
   controls: Controls;
   /** Set when invoked from a CardKit 2.0 form submit. Keys are input `name`s. */
   formValue?: Record<string, unknown>;
@@ -108,6 +112,8 @@ const handlers: Record<string, Handler> = {
   '/ws': handleWs,
   '/status': handleStatus,
   '/model': handleModel,
+  '/compact': handleCompact,
+  '/shake': handleCompact,
   '/agy': handleAgy,
   '/help': handleHelp,
   '/account': handleAccount,
@@ -199,7 +205,14 @@ export async function runCommandHandler(
  */
 async function reply(ctx: CommandContext, markdown: string): Promise<void> {
   try {
-    await ctx.channel.send(ctx.msg.chatId, { markdown }, { replyTo: ctx.msg.messageId });
+    await ctx.channel.send(
+      ctx.msg.chatId,
+      { markdown },
+      {
+        replyTo: ctx.msg.messageId,
+        ...(ctx.chatMode !== 'p2p' ? { replyInThread: true } : {}),
+      },
+    );
   } catch (err) {
     log.fail('command', err, { step: 'reply' });
   }
@@ -209,6 +222,40 @@ function expandTilde(p: string): string {
   if (p === '~') return homedir();
   if (p.startsWith('~/')) return `${homedir()}${p.slice(1)}`;
   return p;
+}
+
+async function resolveOmpSessionPath(
+  sessionDir: string,
+  sessionId: string,
+): Promise<string | undefined> {
+  try {
+    const files = await readdir(sessionDir);
+    const exact = files.find(
+      (name) => name === `${sessionId}.jsonl` || name.endsWith(`_${sessionId}.jsonl`),
+    );
+    return exact ? join(sessionDir, exact) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function linkedProjectFiles(cwd: string): Promise<string[]> {
+  const root = join(cwd, '.omp', 'projects');
+  try {
+    const features = await readdir(root, { withFileTypes: true });
+    const files: string[] = [];
+    for (const feature of features) {
+      if (!feature.isDirectory()) continue;
+      const entries = await readdir(join(root, feature.name), { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile()) files.push(join('.omp', 'projects', feature.name, entry.name));
+        if (files.length === 10) return files;
+      }
+    }
+    return files;
+  } catch {
+    return [];
+  }
 }
 
 async function handleAgy(args: string, ctx: CommandContext): Promise<void> {
@@ -308,6 +355,9 @@ async function handleCd(args: string, ctx: CommandContext): Promise<void> {
   }
   ctx.activeRuns.interrupt(ctx.scope);
   ctx.workspaces.setCwd(ctx.scope, absolute);
+  if (ctx.chatMode !== 'p2p' && !ctx.msg.threadId) {
+    ctx.workspaces.setCwd(ctx.msg.chatId, absolute);
+  }
   ctx.sessions.clear(ctx.scope);
   await reply(ctx, `✓ Switched cwd to \`${absolute}\`\n(Session reset)`);
 }
@@ -336,7 +386,14 @@ async function handleWsList(ctx: CommandContext): Promise<void> {
   const named = ctx.workspaces.listNamed();
   const currentCwd = ctx.workspaces.cwdFor(ctx.scope);
   const card = workspacesCard(currentCwd, named);
-  await ctx.channel.send(ctx.msg.chatId, { card }, { replyTo: ctx.msg.messageId });
+  await ctx.channel.send(
+    ctx.msg.chatId,
+    { card },
+    {
+      replyTo: ctx.msg.messageId,
+      ...(ctx.chatMode !== 'p2p' ? { replyInThread: true } : {}),
+    },
+  );
 }
 
 async function handleWsSave(name: string, ctx: CommandContext): Promise<void> {
@@ -365,6 +422,9 @@ async function handleWsUse(name: string, ctx: CommandContext): Promise<void> {
   }
   ctx.activeRuns.interrupt(ctx.scope);
   ctx.workspaces.setCwd(ctx.scope, cwd);
+  if (ctx.chatMode !== 'p2p' && !ctx.msg.threadId) {
+    ctx.workspaces.setCwd(ctx.msg.chatId, cwd);
+  }
   ctx.sessions.clear(ctx.scope);
   await reply(ctx, `✓ Switched to \`${name}\` (${cwd})\n(Session reset)`);
 }
@@ -382,30 +442,70 @@ async function handleWsRemove(name: string, ctx: CommandContext): Promise<void> 
 }
 
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
-  const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? homedir();
+  const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.workspaces.cwdFor(ctx.msg.chatId) ?? homedir();
   const sess = ctx.sessions.getRaw(ctx.scope);
   const model = ctx.sessions.getModel(ctx.scope) ?? getOmpModel(ctx.controls.cfg);
   const agentId = isAgyModel(model) ? 'agy' : 'omp';
+  const [sessionPath, linkedFiles] = await Promise.all([
+    sess?.sessionId && agentId === 'omp'
+      ? resolveOmpSessionPath(getOmpSessionDir(ctx.controls.cfg), sess.sessionId)
+      : Promise.resolve(undefined),
+    linkedProjectFiles(cwd),
+  ]);
   const card = statusCard({
     cwd,
     sessionId: sess?.sessionId,
+    sessionPath,
+    sessionMapPath: ctx.sessions.filePath(),
     sessionStale: Boolean(
       sess && (sess.cwd !== cwd || (sess.agentId ?? 'omp') !== agentId),
     ),
     agentName: agentId === 'agy' ? 'Antigravity CLI' : 'Oh My Pi',
     scope: ctx.scope,
     chatMode: ctx.chatMode,
-    threadScoped: ctx.chatMode !== 'p2p' && Boolean(ctx.msg.threadId),
+    threadScoped: ctx.chatMode !== 'p2p',
     model,
+    queueDepth: ctx.pending.size(ctx.scope),
+    linkedFiles,
   });
-  await sendManagedCard(ctx.channel, ctx.msg.chatId, card, ctx.msg.messageId);
+  await sendManagedCard(
+    ctx.channel,
+    ctx.msg.chatId,
+    card,
+    ctx.msg.messageId,
+    ctx.chatMode !== 'p2p',
+  );
 }
 
 async function handleStop(_args: string, ctx: CommandContext): Promise<void> {
   const ok = ctx.activeRuns.interrupt(ctx.scope);
   log.info('command', 'stop', { interrupted: ok });
-  // No reply: if there was a run, its in-flight render loop will mark the
-  // card as 'interrupted' and re-render (`_⏹ 已被中断_`).
+}
+
+async function handleCompact(_args: string, ctx: CommandContext): Promise<void> {
+  if (ctx.activeRuns.has(ctx.scope)) {
+    await reply(ctx, 'Stop the active run before compacting this session.');
+    return;
+  }
+  const session = ctx.sessions.getRaw(ctx.scope);
+  if (!session?.sessionId || !session.cwd) {
+    await reply(ctx, 'This thread has no OMP session to compact yet.');
+    return;
+  }
+  if ((session.agentId ?? 'omp') !== 'omp' || !ctx.agent.compactSession) {
+    await reply(ctx, 'Compaction is unavailable for the selected agent.');
+    return;
+  }
+  await reply(ctx, 'Compacting this thread session…');
+  try {
+    await ctx.agent.compactSession({ sessionId: session.sessionId, cwd: session.cwd });
+    await reply(ctx, '✓ Session compacted. Continue in this thread.');
+  } catch (err) {
+    await reply(
+      ctx,
+      `❌ Compaction failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 async function handleTimeout(args: string, ctx: CommandContext): Promise<void> {
@@ -758,7 +858,13 @@ async function showModelForm(ctx: CommandContext): Promise<void> {
     await updateManagedCard(ctx.channel, ctx.msg.messageId, card);
     return;
   }
-  await sendManagedCard(ctx.channel, ctx.msg.chatId, card, ctx.msg.messageId);
+  await sendManagedCard(
+    ctx.channel,
+    ctx.msg.chatId,
+    card,
+    ctx.msg.messageId,
+    ctx.chatMode !== 'p2p',
+  );
 }
 
 async function applyModel(requested: string, ctx: CommandContext): Promise<void> {
@@ -831,15 +937,20 @@ async function handleAccount(args: string, ctx: CommandContext): Promise<void> {
 }
 
 async function showCurrent(ctx: CommandContext): Promise<void> {
-  // Current-status card has only a [更换凭据] button — never updated in-place,
-  // so an inline card is sufficient (and avoids creating a managed card we'd
-  // never re-touch).
+  // Current-status cards are display-only, so an inline card is sufficient.
   const card = accountCurrentCard({
     appId: ctx.controls.cfg.accounts.app.id,
     botName: ctx.channel.botIdentity?.name,
     tenant: ctx.controls.cfg.accounts.app.tenant,
   });
-  await ctx.channel.send(ctx.msg.chatId, { card }, { replyTo: ctx.msg.messageId });
+  await ctx.channel.send(
+    ctx.msg.chatId,
+    { card },
+    {
+      replyTo: ctx.msg.messageId,
+      ...(ctx.chatMode !== 'p2p' ? { replyInThread: true } : {}),
+    },
+  );
 }
 
 async function showForm(ctx: CommandContext): Promise<void> {
@@ -847,7 +958,13 @@ async function showForm(ctx: CommandContext): Promise<void> {
   if (ctx.fromCardAction) {
     await recallMessage(ctx, ctx.msg.messageId);
   }
-  await sendManagedCard(ctx.channel, ctx.msg.chatId, card);
+  await sendManagedCard(
+    ctx.channel,
+    ctx.msg.chatId,
+    card,
+    ctx.fromCardAction ? undefined : ctx.msg.messageId,
+    ctx.chatMode !== 'p2p',
+  );
 }
 
 async function cancelAccount(ctx: CommandContext): Promise<void> {
@@ -1006,7 +1123,13 @@ async function showConfigForm(ctx: CommandContext): Promise<void> {
     admins: (access.admins ?? []).join(', '),
   });
   if (ctx.fromCardAction) await recallMessage(ctx, ctx.msg.messageId);
-  await sendManagedCard(ctx.channel, ctx.msg.chatId, card);
+  await sendManagedCard(
+    ctx.channel,
+    ctx.msg.chatId,
+    card,
+    ctx.fromCardAction ? undefined : ctx.msg.messageId,
+    ctx.chatMode !== 'p2p',
+  );
 }
 
 async function cancelConfig(ctx: CommandContext): Promise<void> {

@@ -148,6 +148,16 @@ export interface AppPreferences {
    * Cloud-doc comments still require @-mention unconditionally.
    */
   requireMentionInGroup?: boolean;
+  /**
+   * Prefixes that may start a top-level group request without an @mention.
+   * Thread replies never require another mention.
+   */
+  commandPrefixes?: string[];
+  /**
+   * Directory for the Lark thread/session map, durable FIFO queue, and event
+   * dedup cache. Defaults to the bridge application directory.
+   */
+  routerStateDir?: string;
   /** Access control — user/chat allowlists + admin gating. See AppAccess. */
   access?: AppAccess;
   /**
@@ -275,6 +285,19 @@ export function getMaxConcurrentRuns(cfg: AppConfig): number {
  */
 export function getRequireMentionInGroup(cfg: AppConfig): boolean {
   return cfg.preferences?.requireMentionInGroup !== false;
+}
+
+export function getCommandPrefixes(cfg: AppConfig): string[] {
+  const configured = cfg.preferences?.commandPrefixes;
+  if (!configured) return ['/plan', '/tc', '/review', '/omp'];
+  return configured
+    .map((prefix) => prefix.trim())
+    .filter((prefix, index, all) => prefix.length > 0 && all.indexOf(prefix) === index);
+}
+
+export function getRouterStateDir(cfg: AppConfig): string {
+  const raw = cfg.preferences?.routerStateDir;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : paths.appDir;
 }
 
 /**

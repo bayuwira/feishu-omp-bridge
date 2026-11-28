@@ -31,6 +31,10 @@ export class SessionStore {
     this.path = path;
   }
 
+  filePath(): string {
+    return this.path;
+  }
+
   async load(): Promise<void> {
     try {
       const text = await readFile(this.path, 'utf8');

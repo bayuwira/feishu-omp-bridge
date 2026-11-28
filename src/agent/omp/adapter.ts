@@ -46,6 +46,18 @@ export class OmpAdapter implements AgentAdapter {
     });
   }
 
+  async compactSession(opts: { sessionId: string; cwd: string }): Promise<void> {
+    const args = buildOmpArgs({
+      prompt: '',
+      sessionId: opts.sessionId,
+      cwd: opts.cwd,
+      sessionDir: this.sessionDir,
+      thinking: this.thinking,
+      tools: this.tools,
+    });
+    await runCompactCommand(this.binary, args, opts.cwd);
+  }
+
   run(opts: AgentRunOptions): AgentRun {
     const args = buildOmpArgs({
       ...opts,
@@ -138,6 +150,51 @@ export class OmpAdapter implements AgentAdapter {
         return waitForExitWithin(child, timeoutMs);
       },
     };
+  }
+}
+
+async function runCompactCommand(binary: string, args: string[], cwd: string): Promise<void> {
+  const child = spawn(binary, args, {
+    cwd,
+    env: {
+      ...process.env,
+      LARK_CHANNEL: process.env.LARK_CHANNEL ?? '1',
+      FEISHU_OMP_BRIDGE: '1',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  }) as OmpChild;
+  const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8');
+  });
+  const timeout = setTimeout(() => {
+    child.kill('SIGTERM');
+  }, 120_000);
+
+  try {
+    for await (const line of rl) {
+      const frame = parseOmpJsonLine(line);
+      if (isReadyFrame(frame)) {
+        writeFrameOrThrow(child, { id: 'compact_1', type: 'compact' });
+        continue;
+      }
+      if (!isRecord(frame) || frame.type !== 'response' || frame.command !== 'compact') continue;
+      if (frame.success !== true) {
+        throw new Error(
+          typeof frame.error === 'string' ? frame.error : 'OMP session compaction failed',
+        );
+      }
+      writeFrame(child, { id: 'abort_1', type: 'abort' });
+      endInput(child);
+      await waitForExitWithin(child, 5_000);
+      return;
+    }
+    throw new Error(stderr.trim() || 'OMP exited before compaction completed');
+  } finally {
+    clearTimeout(timeout);
+    rl.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   }
 }
 

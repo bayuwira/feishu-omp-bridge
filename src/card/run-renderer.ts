@@ -36,8 +36,8 @@ export function renderCard(state: RunState): object {
 
   for (const group of groupBlocks(state.blocks)) {
     if (group.kind === 'text') {
-      if (group.content.trim()) {
-        elements.push(markdown(group.content));
+      for (const chunk of markdownChunks(group.content)) {
+        elements.push(markdown(chunk));
       }
     } else {
       elements.push(...renderToolGroup(group.tools, state.terminal !== 'running'));
@@ -279,4 +279,13 @@ function escapeInline(value: string): string {
 
 function truncate(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+function markdownChunks(content: string, maxChars = 12_000): string[] {
+  if (!content.trim()) return [];
+  const chunks: string[] = [];
+  for (let offset = 0; offset < content.length; offset += maxChars) {
+    chunks.push(content.slice(offset, offset + maxChars));
+  }
+  return chunks;
 }

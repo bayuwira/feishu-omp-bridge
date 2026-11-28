@@ -64,6 +64,8 @@ export function workspacesCard(current: string | undefined, named: Record<string
 export interface StatusInfo {
   cwd: string;
   sessionId?: string;
+  sessionPath?: string;
+  sessionMapPath?: string;
   sessionStale: boolean;
   agentName: string;
   /** Session scope (= chatId or chatId:threadId for native group threads). */
@@ -72,24 +74,32 @@ export interface StatusInfo {
   chatMode: 'p2p' | 'group' | 'topic';
   threadScoped?: boolean;
   model?: string;
+  queueDepth?: number;
+  linkedFiles?: string[];
 }
 
 export function statusCard(info: StatusInfo): object {
   const sessionLine = info.sessionId
     ? `\`${info.sessionId.slice(0, 8)}…\`${info.sessionStale ? ' ⚠️ belongs to another workspace or agent; the next message starts a new session' : ''}`
     : '(none)';
-  // Thread-scoped commands affect only this native group thread.
-  const scopeLine =
-    info.threadScoped
-      ? `\`${escapeCode(info.scope)}\` _(thread-specific session)_`
-      : `\`${escapeCode(info.scope)}\``;
+  const scopeLine = info.threadScoped
+    ? `\`${escapeCode(info.scope)}\` _(thread-specific session)_`
+    : `\`${escapeCode(info.scope)}\``;
   const lines = [
     `🧭 **scope**: ${scopeLine}`,
     `📁 **cwd**: \`${escapeCode(info.cwd)}\``,
     `🔗 **session**: ${sessionLine}`,
+    `🗂 **session file**: ${info.sessionPath ? `\`${escapeCode(info.sessionPath)}\`` : '(not available)'}`,
+    `🧾 **session map**: ${info.sessionMapPath ? `\`${escapeCode(info.sessionMapPath)}\`` : '(default)'}`,
+    `⏳ **queue depth**: ${info.queueDepth ?? 0}`,
     `🤖 **agent**: ${escapeMd(info.agentName)}`,
     `🧠 **model**: \`${escapeCode(info.model ?? 'OMP default')}\``,
   ];
+  if (info.linkedFiles?.length) {
+    lines.push(`📎 **linked project files**:\n${info.linkedFiles.map((file) => `- \`${escapeCode(file)}\``).join('\n')}`);
+  } else {
+    lines.push('📎 **linked project files**: none');
+  }
   return shell('📊 Current status', [
     divMd(lines.join('\n')),
     HR,
@@ -109,6 +119,7 @@ export function helpCard(): object {
         '**Commands**',
         '',
         '- `/new` `/reset` — clear the current chat session',
+        '- `/compact` `/shake` — compact this thread’s OMP session',
         '- `/new chat [name]` — create a group with a new session and invite you',
         '- `/cd <path>` — change the working directory and reset the session',
         '- `/ws list|save <name>|use <name>|remove <name>` — manage workspaces',
