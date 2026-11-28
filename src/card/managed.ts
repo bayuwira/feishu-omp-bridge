@@ -66,6 +66,21 @@ export async function sendManagedCard(
   return { messageId, cardId };
 }
 
+export async function upsertManagedCard(
+  channel: LarkChannel,
+  chatId: string,
+  messageId: string | undefined,
+  card: object,
+  replyTo?: string,
+  replyInThread = false,
+): Promise<string> {
+  if (messageId) {
+    await updateManagedCard(channel, messageId, card);
+    return messageId;
+  }
+  return (await sendManagedCard(channel, chatId, card, replyTo, replyInThread)).messageId;
+}
+
 /**
  * Update a managed card identified by the messageId of the message that
  * carries it. Auto-increments and tracks the per-card sequence so updates
@@ -80,19 +95,36 @@ export async function updateManagedCard(
   if (!entry) {
     throw new Error(`no managed card registered for message ${messageId}`);
   }
-  entry.sequence += 1;
+  const sequence = entry.sequence + 1;
   try {
-    await channel.rawClient.cardkit.v1.card.update({
+    const result = await channel.rawClient.cardkit.v1.card.update({
       path: { card_id: entry.cardId },
       data: {
         card: { type: 'card_json', data: JSON.stringify(card) },
-        sequence: entry.sequence,
+        sequence,
       },
     });
+    const response = result as { code?: number; msg?: string };
+    if (typeof response.code === 'number' && response.code !== 0) {
+      throw new Error(`cardkit.card.update failed with code ${response.code}: ${response.msg ?? 'unknown error'}`);
+    }
+    entry.sequence = sequence;
   } catch (err) {
-    log.fail('card', err, { step: 'managed-update', cardId: entry.cardId, seq: entry.sequence });
+    log.fail('card', err, { step: 'managed-update', cardId: entry.cardId, seq: sequence });
     throw err;
   }
+}
+
+export function scheduleManagedCardUpdate(
+  channel: LarkChannel,
+  messageId: string,
+  card: object,
+): void {
+  setTimeout(() => {
+    void updateManagedCard(channel, messageId, card).catch((err) => {
+      log.fail('card', err, { step: 'managed-update-after-action', messageId });
+    });
+  }, 0);
 }
 
 /** True iff we have the card_id mapping for this messageId. */

@@ -9,7 +9,7 @@ import { Domain, LoggerLevel, createLarkChannel } from '@larksuiteoapi/node-sdk'
 import type { AgentAdapter, AgentUiRequest } from '../agent/types';
 import { AgyAdapter, agyModelId, isAgyModel } from '../agent/agy';
 import { handleCardAction } from '../card/dispatcher';
-import { sendManagedCard, updateManagedCard } from '../card/managed';
+import { upsertManagedCard, updateManagedCard } from '../card/managed';
 import { renderOmpUiRequestCard, renderOmpUiResultCard } from '../card/omp-ui';
 import { renderCard } from '../card/run-renderer';
 import {
@@ -833,33 +833,27 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     }
   };
 
-  const uiCards = new Map<string, { messageId: string; title: string }>();
+  let uiCard: { messageId: string; requestId: string; title: string } | undefined;
   const uiHooks: AgentStreamHooks = {
     async onUiRequest(request) {
       try {
-        const existing = uiCards.get(request.id);
-        if (existing) {
-          await updateManagedCard(channel, existing.messageId, renderOmpUiRequestCard(request, scope));
-          existing.title = request.title;
-          return;
-        }
-        const sent = await sendManagedCard(
+        const messageId = await upsertManagedCard(
           channel,
           chatId,
+          uiCard?.messageId,
           renderOmpUiRequestCard(request, scope),
           lastMsg.messageId,
           mode !== 'p2p',
         );
-        uiCards.set(request.id, { messageId: sent.messageId, title: request.title });
+        uiCard = { messageId, requestId: request.id, title: request.title };
       } catch (err) {
         log.fail('omp-ui', err, { scope, requestId: request.id, method: request.method });
       }
     },
     async onUiCancel(targetId) {
-      const entry = uiCards.get(targetId);
-      if (!entry) return;
+      if (!uiCard || uiCard.requestId !== targetId) return;
       try {
-        await updateManagedCard(channel, entry.messageId, renderOmpUiResultCard(entry.title, 'cancelled'));
+        await updateManagedCard(channel, uiCard.messageId, renderOmpUiResultCard(uiCard.title, 'cancelled'));
       } catch (err) {
         log.fail('omp-ui', err, { scope, requestId: targetId, step: 'cancel-update' });
       }

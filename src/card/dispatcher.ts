@@ -7,7 +7,7 @@ import { runCommandHandler, type CommandContext, type Controls } from '../comman
 import { isAdmin, isChatAllowed, isUserAllowed } from '../config/schema';
 import { log } from '../core/logger';
 import type { SessionStore } from '../session/store';
-import { updateManagedCard } from './managed';
+import { scheduleManagedCardUpdate } from './managed';
 import {
   isOmpUiPayload,
   ompUiRequestId,
@@ -218,11 +218,7 @@ async function respondToOmpUi(
     : 'unavailable';
 
   log.info('cardAction', 'omp-ui', { scope: targetScope, requestId, submitted, status });
-  try {
-    await updateManagedCard(deps.channel, deps.evt.messageId, renderOmpUiResultCard(title, status));
-  } catch (err) {
-    log.fail('cardAction', err, { step: 'omp-ui-update', requestId });
-  }
+  scheduleManagedCardUpdate(deps.channel, deps.evt.messageId, renderOmpUiResultCard(title, status));
 }
 
 /** Turn a button payload like {cmd:'ws.use', name:'proj-a'} into the arg
