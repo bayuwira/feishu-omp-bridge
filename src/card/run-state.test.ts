@@ -16,6 +16,31 @@ describe('run-state OMP UI integration', () => {
     });
   });
 
+  it('keeps inline approvals in one mutable run-card slot', () => {
+    const waiting = reduce(initialState, {
+      type: 'ui_request',
+      request: {
+        id: 'approval-1',
+        method: 'confirm',
+        title: 'AGY permission approval',
+        message: 'Allow read_file(README.md)',
+        inline: true,
+      },
+    });
+    const approved = reduce(waiting, {
+      type: 'ui_resolved',
+      targetId: 'approval-1',
+      status: 'approved',
+      message: 'AGY permission saved. Continuing automatically.',
+    });
+
+    expect(waiting.blocks).toEqual([]);
+    expect(waiting.interaction).toMatchObject({ request: { id: 'approval-1' }, status: 'pending' });
+    expect(approved.blocks).toEqual([]);
+    expect(approved.interaction).toMatchObject({ request: { id: 'approval-1' }, status: 'approved' });
+    expect(approved.footer).toBe('thinking');
+  });
+
   it('tracks mutable status and widget updates', () => {
     const withStatus = reduce(initialState, {
       type: 'ui_status',

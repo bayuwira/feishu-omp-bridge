@@ -70,4 +70,38 @@ describe('Lark run observability', () => {
     const state = reduce(initialState, { type: 'system', model: 'agy/gemini-4-hydrogen-high' });
     expect(JSON.stringify(renderCard(state))).toContain('◫ unavailable');
   });
+
+  it('renders AGY approval controls and results inside the active run card', () => {
+    const waiting = reduce(initialState, {
+      type: 'ui_request',
+      request: {
+        id: 'approval-1',
+        method: 'confirm',
+        title: 'AGY permission approval',
+        message: 'AGY needs this exact action:\\n```\\nread_file(README.md)\\n```',
+        confirmLabel: 'Approve',
+        denyLabel: 'Reject',
+        adminOnly: true,
+        inline: true,
+      },
+    });
+    const waitingCard = JSON.stringify(renderCard(waiting, 'chat-1:thread-1'));
+
+    expect(waitingCard).toContain('read_file(README.md)');
+    expect(waitingCard).toContain('Approve');
+    expect(waitingCard).toContain('Reject');
+    expect(waitingCard).toContain('__omp_ui');
+    expect(waitingCard).toContain('chat-1:thread-1');
+    expect(waitingCard).not.toContain('sent separately');
+
+    const approved = reduce(waiting, {
+      type: 'ui_resolved',
+      targetId: 'approval-1',
+      status: 'approved',
+      message: 'AGY permission saved. Continuing automatically.',
+    });
+    const approvedCard = JSON.stringify(renderCard(approved, 'chat-1:thread-1'));
+    expect(approvedCard).toContain('AGY permission saved. Continuing automatically.');
+    expect(approvedCard).not.toContain('\"action\":\"confirm\"');
+  });
 });

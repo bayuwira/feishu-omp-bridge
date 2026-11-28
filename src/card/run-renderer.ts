@@ -1,6 +1,7 @@
 import type { Block, FooterStatus, RunState, ToolEntry, UiState } from './run-state';
 import { runMetaText } from './run-meta';
 import { toolBodyMd, toolHeaderText } from './tool-render';
+import { renderOmpUiRequestElements } from './omp-ui';
 
 const REASONING_MAX = 1500;
 const COLLAPSE_TOOL_THRESHOLD = 3;
@@ -15,7 +16,7 @@ interface TextGroup {
 }
 type Group = ToolGroup | TextGroup;
 
-export function renderCard(state: RunState): object {
+export function renderCard(state: RunState, scope?: string): object {
   const elements: object[] = [];
   const headline = runHeadline(state);
   if (headline) elements.push(noteMd(headline));
@@ -33,6 +34,14 @@ export function renderCard(state: RunState): object {
 
   const ui = uiContextPanel(state.ui);
   if (ui) elements.push(ui);
+
+  if (state.interaction) {
+    if (state.interaction.status === 'pending') {
+      elements.push(...renderOmpUiRequestElements(state.interaction.request, scope));
+    } else {
+      elements.push(noteMd(state.interaction.message ?? interactionResultText(state.interaction.status)));
+    }
+  }
 
   for (const group of groupBlocks(state.blocks)) {
     if (group.kind === 'text') {
@@ -254,6 +263,13 @@ function uiContextPanel(ui: UiState): object | undefined {
     border: 'blue',
     body: lines.join('\n\n'),
   });
+}
+
+function interactionResultText(status: Exclude<NonNullable<RunState['interaction']>['status'], 'pending'>): string {
+  if (status === 'approved') return '✅ Approved. Continuing automatically.';
+  if (status === 'rejected') return 'Rejected. Nothing was added to the whitelist.';
+  if (status === 'cancelled') return 'Cancelled.';
+  return '✅ Submitted to the agent.';
 }
 
 function summaryText(state: RunState): string {

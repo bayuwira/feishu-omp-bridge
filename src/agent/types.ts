@@ -1,6 +1,6 @@
 export type AgentUiRequest =
   | { id: string; method: 'select'; title: string; options: string[]; timeout?: number }
-  | { id: string; method: 'confirm'; title: string; message: string; timeout?: number; confirmLabel?: string; denyLabel?: string; adminOnly?: boolean }
+  | { id: string; method: 'confirm'; title: string; message: string; timeout?: number; confirmLabel?: string; denyLabel?: string; adminOnly?: boolean; inline?: boolean }
   | { id: string; method: 'input'; title: string; placeholder?: string; timeout?: number }
   | { id: string; method: 'editor'; title: string; prefill?: string; promptStyle?: boolean };
 
@@ -10,6 +10,8 @@ export type AgentUiResponse =
   | { cancelled: true; timedOut?: boolean };
 
 export type AgentUiNoticeType = 'info' | 'warning' | 'error';
+export type AgentUiResolutionStatus = 'submitted' | 'approved' | 'rejected' | 'cancelled';
+
 
 export interface AgentUiStatus {
   key: string;
@@ -88,6 +90,7 @@ export type AgentEvent =
   | { type: 'usage'; inputTokens?: number; outputTokens?: number; costUsd?: number }
   | { type: 'ui_request'; request: AgentUiRequest }
   | { type: 'ui_cancel'; targetId: string }
+  | { type: 'ui_resolved'; targetId: string; status: AgentUiResolutionStatus; message?: string }
   | { type: 'ui_notice'; message: string; level?: AgentUiNoticeType }
   | { type: 'ui_status'; status: AgentUiStatus }
   | { type: 'ui_widget'; widget: AgentUiWidget }

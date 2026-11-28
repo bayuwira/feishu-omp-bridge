@@ -34,6 +34,10 @@ export function responseFromOmpUiAction(
 }
 
 export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string): object {
+  return shell('Waiting for agent interaction', renderOmpUiRequestElements(request, scope));
+}
+
+export function renderOmpUiRequestElements(request: AgentUiRequest, scope?: string): object[] {
   const elements: object[] = [
     markdown(`🧩 **${escapeMd(request.title)}**`),
     markdown(introText(request)),
@@ -106,7 +110,7 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
     ], scope));
   }
 
-  return shell('Waiting for agent interaction', elements);
+  return elements;
 }
 
 export function renderOmpUiResultCard(
@@ -197,6 +201,7 @@ function callbackValue(request: AgentUiRequest, action: string, scope?: string):
     title: request.title,
     action,
     ...(request.method === 'confirm' && request.adminOnly === true ? { adminOnly: true } : {}),
+    ...(request.method === 'confirm' && request.inline === true ? { inline: true } : {}),
     ...(scope ? { scope } : {}),
   };
 }

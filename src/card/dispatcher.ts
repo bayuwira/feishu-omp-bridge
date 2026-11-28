@@ -218,7 +218,9 @@ async function respondToOmpUi(
     : 'unavailable';
 
   log.info('cardAction', 'omp-ui', { scope: targetScope, requestId, submitted, status });
-  scheduleManagedCardUpdate(deps.channel, deps.evt.messageId, renderOmpUiResultCard(title, status));
+  if (payload.inline !== true) {
+    scheduleManagedCardUpdate(deps.channel, deps.evt.messageId, renderOmpUiResultCard(title, status));
+  }
 }
 
 /** Turn a button payload like {cmd:'ws.use', name:'proj-a'} into the arg

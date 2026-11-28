@@ -790,7 +790,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       const replyTo = handle.pendingReplyTargets.shift() ?? lastMsg.messageId;
       window = openWindow(
         replyTo,
-        renderCard({ ...rendered, blocks: [], reasoning: { content: '', active: false } }),
+        renderCard({ ...rendered, blocks: [], reasoning: { content: '', active: false } }, scope),
       );
     } else if (replyMode === 'markdown' && Date.now() - windowOpenedAt > STREAMING_WINDOW_MAX_AGE_MS) {
       // Over-age streaming card: CardKit closed it ~10 min after creation and
@@ -805,12 +805,12 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
         log.fail('window', err, { step: 'rotate-finalize' });
       }
       log.info('window', 'rotated', { ageMs: Date.now() - windowOpenedAt });
-      window = openWindow(seg.replyTo, renderCard(runInitialState));
+      window = openWindow(seg.replyTo, renderCard(runInitialState, scope));
     }
     try {
       const ctrl = await window.ctrl;
       if (replyMode === 'card') {
-        await ctrl.update(renderCard(filterForPrefs(rendered)));
+        await ctrl.update(renderCard(filterForPrefs(rendered), scope));
       } else {
         await ctrl.setContent(renderText(filterForPrefs(rendered)));
       }
@@ -836,6 +836,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   let uiCard: { messageId: string; requestId: string; title: string } | undefined;
   const uiHooks: AgentStreamHooks = {
     async onUiRequest(request) {
+      if (request.method === 'confirm' && request.inline === true && replyMode === 'card') return;
       try {
         const messageId = await upsertManagedCard(
           channel,
@@ -866,7 +867,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       // matching the pre-window streaming behavior. If the run ends before
       // anything was painted, finalizeWindow recalls it instead of surfacing
       // a "(no content)" card.
-      window = openWindow(lastMsg.messageId, renderCard(runInitialState));
+      window = openWindow(lastMsg.messageId, renderCard(runInitialState, scope));
       await processAgentStream(
         handle,
         sessions,

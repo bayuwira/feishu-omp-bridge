@@ -5,6 +5,7 @@ import type { ChildProcessByStdio } from 'node:child_process';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Readable } from 'node:stream';
+import { createInterface } from 'node:readline';
 import { log } from '../core/logger';
 import type { AgentAdapter, AgentEvent, AgentRun, AgentRunOptions, AgentUiResponse } from './types';
 import { buildOmpPrompt } from './omp/args';
@@ -28,7 +29,7 @@ type AgyChild = ChildProcessByStdio<null, Readable, Readable>;
 
 interface AgyExecution {
   child: AgyChild;
-  stdout: Promise<string>;
+  stdout: Readable;
   stderr: Promise<string>;
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   getError(): Error | undefined;
@@ -90,7 +91,7 @@ export class AgyAdapter implements AgentAdapter {
       });
       const execution: AgyExecution = {
         child,
-        stdout: collect(child.stdout),
+        stdout: child.stdout,
         stderr: collect(child.stderr),
         exited: waitForExit(child),
         getError: () => runtimeError,
@@ -134,7 +135,7 @@ export class AgyAdapter implements AgentAdapter {
         if (pendingApproval?.id !== requestId) return false;
         const approval = pendingApproval;
         pendingApproval = undefined;
-        approval.resolve(response);
+        setTimeout(() => approval.resolve(response), 0);
         return true;
       },
       async stop() {
@@ -236,6 +237,62 @@ export function parseAgyOutput(raw: string): ParsedAgyOutput | undefined {
   };
 }
 
+export function parseAgyStreamEvent(raw: string, executionSequence = 0): AgentEvent | undefined {
+  let record: Record<string, unknown> | undefined;
+  try {
+    record = asRecord(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
+  if (!record) return undefined;
+
+  if (record.event === 'result') {
+    const result = asRecord(record.result);
+    const usage = asRecord(result?.usage);
+    const inputTokens = numberValue(usage?.input_tokens);
+    const outputTokens = numberValue(usage?.output_tokens);
+    if (inputTokens === undefined && outputTokens === undefined) return undefined;
+    return { type: 'usage', ...(inputTokens !== undefined ? { inputTokens } : {}), ...(outputTokens !== undefined ? { outputTokens } : {}) };
+  }
+
+  if (record.event !== 'step_update') return undefined;
+  const update = asRecord(record.step_update);
+  if (!update) return undefined;
+  const stepType = stringValue(update.step_type);
+  const state = stringValue(update.state);
+  const text = stringValue(update.text_delta);
+  if (stepType === 'agent_response' && state === 'ACTIVE' && text) {
+    return { type: 'text', delta: text };
+  }
+  if (['thinking', 'reasoning', 'thought'].includes(stepType) && text) {
+    return { type: 'thinking', delta: text };
+  }
+  if (stepType !== 'tool') return undefined;
+
+  const info = asRecord(update.tool_info);
+  const name = stringValue(update.tool_name) || stringValue(info?.name);
+  if (!name) return undefined;
+  const stepIndex = typeof update.step_index === 'number' || typeof update.step_index === 'string'
+    ? String(update.step_index)
+    : name;
+  const id = `agy-${executionSequence}-${stepIndex}`;
+  if (state === 'ACTIVE') {
+    return { type: 'tool_use', id, name, input: asRecord(info?.parameters) ?? {} };
+  }
+  if (state !== 'DONE' && state !== 'ERROR' && state !== 'FAILED') return undefined;
+  const outputValue = info?.output;
+  const output = typeof outputValue === 'string'
+    ? outputValue
+    : outputValue === undefined
+      ? state
+      : JSON.stringify(outputValue);
+  return { type: 'tool_result', id, output, isError: state !== 'DONE' };
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 interface AgyEventsOptions {
   model: string;
   prompt: string;
@@ -253,20 +310,27 @@ async function* agyEvents(opts: AgyEventsOptions): AsyncGenerator<AgentEvent> {
   let prompt = opts.prompt;
   let sessionId = opts.sessionId;
   let approvals = 0;
+  let executionSequence = 0;
 
   while (!opts.isStopped()) {
     const execution = opts.spawnExecution(prompt, sessionId);
-    const [raw, diagnostic, result] = await Promise.all([
-      execution.stdout,
-      execution.stderr,
-      execution.exited,
-    ]);
+    executionSequence += 1;
+    const lines: string[] = [];
+    let streamedReply = false;
+    for await (const line of createInterface({ input: execution.stdout, crlfDelay: Infinity })) {
+      lines.push(line);
+      const event = parseAgyStreamEvent(line, executionSequence);
+      if (!event) continue;
+      if (event.type === 'text') streamedReply = true;
+      yield event;
+    }
+    const [diagnostic, result] = await Promise.all([execution.stderr, execution.exited]);
     if (diagnostic.trim()) log.warn('agent', 'agy-stderr', { chars: diagnostic.length });
     if (execution.getError()) {
       yield { type: 'error', message: 'AGY could not be started' };
       return;
     }
-    const parsed = parseAgyOutput(raw);
+    const parsed = parseAgyOutput(lines.join('\n'));
     if (result.code !== 0) {
       yield {
         type: 'error',
@@ -284,7 +348,7 @@ async function* agyEvents(opts: AgyEventsOptions): AsyncGenerator<AgentEvent> {
         model: `${AGY_MODEL_PREFIX}${opts.model}`,
       };
     }
-    if (parsed?.reply) yield { type: 'text', delta: parsed.reply };
+    if (parsed?.reply && !streamedReply) yield { type: 'text', delta: parsed.reply };
 
     if (parsed?.permissionRule) {
       if (approvals >= MAX_PERMISSION_APPROVALS) {
@@ -308,12 +372,18 @@ async function* agyEvents(opts: AgyEventsOptions): AsyncGenerator<AgentEvent> {
           confirmLabel: 'Approve',
           denyLabel: 'Reject',
           adminOnly: true,
+          inline: true,
         },
       };
       const response = await approval.response;
       if (opts.isStopped()) return;
       if (!('confirmed' in response) || !response.confirmed) {
-        yield { type: 'text', delta: 'AGY permission rejected. Nothing was added to the whitelist.' };
+        yield {
+          type: 'ui_resolved',
+          targetId: approval.id,
+          status: 'rejected',
+          message: 'AGY permission rejected. Nothing was added to the whitelist.',
+        };
         yield { type: 'done', ...(sessionId ? { sessionId } : {}) };
         return;
       }
@@ -321,14 +391,21 @@ async function* agyEvents(opts: AgyEventsOptions): AsyncGenerator<AgentEvent> {
         await addAgyPermissionRule(parsed.permissionRule, opts.permissionSettingsPath);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        yield {
+          type: 'ui_resolved',
+          targetId: approval.id,
+          status: 'rejected',
+          message: `Could not save the AGY permission: ${message}`,
+        };
         yield { type: 'error', message: `Could not save the AGY permission: ${message}` };
         return;
       }
       approvals += 1;
       yield {
-        type: 'ui_notice',
+        type: 'ui_resolved',
+        targetId: approval.id,
+        status: 'approved',
         message: 'AGY permission saved. Continuing automatically.',
-        level: 'info',
       };
       prompt = 'The requested tool permission was approved and saved. Continue the previous task now.';
       continue;

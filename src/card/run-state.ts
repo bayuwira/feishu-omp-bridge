@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentUiWidget } from '../agent/types';
+import type { AgentEvent, AgentUiRequest, AgentUiResolutionStatus, AgentUiWidget } from '../agent/types';
 
 export type ToolStatus = 'running' | 'done' | 'error';
 
@@ -36,6 +36,11 @@ export interface RunState {
   footer: FooterStatus;
   terminal: Terminal;
   ui: UiState;
+  interaction?: {
+    request: AgentUiRequest;
+    status: 'pending' | AgentUiResolutionStatus;
+    message?: string;
+  };
   errorMsg?: string;
   /** Set when terminal === 'idle_timeout' — how long OMP was idle before
    * the watchdog gave up (so the message can say "N 分钟无响应"). */
@@ -177,6 +182,13 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
 
 
     case 'ui_request': {
+      if (evt.request.method === 'confirm' && evt.request.inline === true) {
+        return {
+          ...state,
+          interaction: { request: evt.request, status: 'pending' },
+          footer: 'waiting_input',
+        };
+      }
       return {
         ...state,
         blocks: [
@@ -188,6 +200,18 @@ export function reduce(state: RunState, evt: AgentEvent): RunState {
           },
         ],
         footer: 'waiting_input',
+      };
+    }
+    case 'ui_resolved': {
+      if (state.interaction?.request.id !== evt.targetId) return state;
+      return {
+        ...state,
+        interaction: {
+          request: state.interaction.request,
+          status: evt.status,
+          ...(evt.message ? { message: evt.message } : {}),
+        },
+        footer: evt.status === 'approved' ? 'thinking' : null,
       };
     }
 

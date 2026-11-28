@@ -11,6 +11,7 @@ import {
   matchAgyModel,
   parseAgyModels,
   parseAgyOutput,
+  parseAgyStreamEvent,
 } from './agy';
 
 const catalog = [
@@ -37,6 +38,47 @@ describe('AGY model integration', () => {
       reply: 'done',
       conversationId: 'conv-2',
     });
+  });
+
+  it('maps AGY stream updates into live response, tool, and usage events', () => {
+    expect(parseAgyStreamEvent(JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 2,
+        step_type: 'tool',
+        state: 'ACTIVE',
+        tool_name: 'read_file',
+        tool_info: { parameters: { Path: 'README.md' } },
+      },
+    }), 3)).toEqual({
+      type: 'tool_use',
+      id: 'agy-3-2',
+      name: 'read_file',
+      input: { Path: 'README.md' },
+    });
+    expect(parseAgyStreamEvent(JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 2,
+        step_type: 'tool',
+        state: 'DONE',
+        tool_name: 'read_file',
+        tool_info: { output: '# Project' },
+      },
+    }), 3)).toEqual({
+      type: 'tool_result',
+      id: 'agy-3-2',
+      output: '# Project',
+      isError: false,
+    });
+    expect(parseAgyStreamEvent(JSON.stringify({
+      event: 'step_update',
+      step_update: { step_index: 3, step_type: 'agent_response', state: 'ACTIVE', text_delta: 'Done' },
+    }), 3)).toEqual({ type: 'text', delta: 'Done' });
+    expect(parseAgyStreamEvent(JSON.stringify({
+      event: 'result',
+      result: { usage: { input_tokens: 120, output_tokens: 30 } },
+    }), 3)).toEqual({ type: 'usage', inputTokens: 120, outputTokens: 30 });
   });
 
   it('turns a denied headless tool into an exact approval rule', () => {
@@ -182,6 +224,7 @@ if (count === 1) {
           confirmLabel: 'Approve',
           denyLabel: 'Reject',
           adminOnly: true,
+          inline: true,
         });
       }
     }
@@ -192,6 +235,13 @@ if (count === 1) {
       events.push(next.value);
     }
 
+    expect(events).toContainEqual({
+      type: 'ui_resolved',
+      targetId: requestId,
+      status: 'approved',
+      message: 'AGY permission saved. Continuing automatically.',
+    });
+    expect(events.some((event) => event?.type === 'ui_notice')).toBe(false);
     expect(events).toContainEqual({ type: 'text', delta: 'Task completed' });
     expect(events.at(-1)).toEqual({ type: 'done', sessionId: 'conv-denied' });
     expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
