@@ -47,11 +47,31 @@ export function renderOmpUiRequestCard(request: AgentUiRequest, scope?: string):
   if (request.method === 'confirm') {
     elements.push(markdown(request.message));
     elements.push({
-      tag: 'action',
-      actions: [
-        button(request.confirmLabel ?? 'Confirm', 'primary', callbackValue(request, 'confirm', scope)),
-        button(request.denyLabel ?? 'No', 'default', callbackValue(request, 'deny', scope)),
-        button('Cancel', 'danger', callbackValue(request, 'cancel', scope)),
+      tag: 'column_set',
+      flex_mode: 'flow',
+      horizontal_spacing: 'small',
+      columns: [
+        {
+          tag: 'column',
+          width: 'auto',
+          elements: [
+            button(request.confirmLabel ?? 'Confirm', 'primary', callbackValue(request, 'confirm', scope)),
+          ],
+        },
+        {
+          tag: 'column',
+          width: 'auto',
+          elements: [
+            button(request.denyLabel ?? 'No', 'default', callbackValue(request, 'deny', scope)),
+          ],
+        },
+        {
+          tag: 'column',
+          width: 'auto',
+          elements: [
+            button('Cancel', 'danger', callbackValue(request, 'cancel', scope)),
+          ],
+        },
       ],
     });
   } else if (request.method === 'select') {

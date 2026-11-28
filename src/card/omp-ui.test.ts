@@ -24,6 +24,24 @@ describe('OMP UI cards', () => {
     expect(json).toContain('ui-1');
   });
 
+  it('renders confirm buttons with CardKit v2-supported layout elements', () => {
+    const card = renderOmpUiRequestCard({
+      id: 'approval-1',
+      method: 'confirm',
+      title: 'AGY permission approval',
+      message: 'Allow command(git status)?',
+      confirmLabel: 'Approve',
+      denyLabel: 'Reject',
+      adminOnly: true,
+    });
+
+    const json = JSON.stringify(card);
+    expect(json).not.toContain('"tag":"action"');
+    expect(json).toContain('"tag":"column_set"');
+    expect(json).toContain('Approve');
+    expect(json).toContain('Reject');
+  });
+
   it('turns confirm actions into OMP UI responses', () => {
     expect(responseFromOmpUiAction({ [OMP_UI_MARKER]: true, method: 'confirm', action: 'confirm' }, undefined)).toEqual({
       confirmed: true,
