@@ -96,7 +96,8 @@ export interface AppPreferences {
   ompBinary?: string;
   /** Antigravity CLI executable name or path. Default: agy. */
   agyBinary?: string;
-  /** Optional OMP model passed as `--model`. Empty means OMP config decides. */
+  /** Gateway-wide model for every Lark session. `agy/...` selects AGY;
+   * empty means OMP config decides. */
   ompModel?: string;
   /** Optional OMP thinking level passed as `--thinking`. */
   ompThinking?: string;

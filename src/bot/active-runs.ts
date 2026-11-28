@@ -73,10 +73,11 @@ export class ActiveRuns {
     this.handles.get(chatId)?.pendingReplyTargets.push(messageId);
   }
 
-  async stopAll(): Promise<void> {
+  async stopAll(): Promise<number> {
     const all = [...this.handles.values()];
     this.handles.clear();
-    for (const h of all) h.interrupted = true;
-    await Promise.allSettled(all.map((h) => h.run.stop()));
+    for (const handle of all) handle.interrupted = true;
+    await Promise.allSettled(all.map((handle) => handle.run.stop()));
+    return all.length;
   }
 }

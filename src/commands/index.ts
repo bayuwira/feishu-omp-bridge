@@ -444,7 +444,7 @@ async function handleWsRemove(name: string, ctx: CommandContext): Promise<void> 
 async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
   const cwd = ctx.workspaces.cwdFor(ctx.scope) ?? ctx.workspaces.cwdFor(ctx.msg.chatId) ?? homedir();
   const sess = ctx.sessions.getRaw(ctx.scope);
-  const model = ctx.sessions.getModel(ctx.scope) ?? getOmpModel(ctx.controls.cfg);
+  const model = getOmpModel(ctx.controls.cfg);
   const agentId = isAgyModel(model) ? 'agy' : 'omp';
   const [sessionPath, linkedFiles] = await Promise.all([
     sess?.sessionId && agentId === 'omp'
@@ -828,7 +828,7 @@ async function handleModel(args: string, ctx: CommandContext): Promise<void> {
 }
 
 async function showModelForm(ctx: CommandContext): Promise<void> {
-  const override = ctx.sessions.getModel(ctx.scope);
+  const currentModel = getOmpModel(ctx.controls.cfg);
   const [ompResult, agyResult] = await Promise.allSettled([
     listOmpModels(getOmpBinary(ctx.controls.cfg)),
     listAgyModels(getAgyBinary(ctx.controls.cfg)),
@@ -850,8 +850,7 @@ async function showModelForm(ctx: CommandContext): Promise<void> {
     return;
   }
   const card = modelFormCard({
-    currentModel: override ?? getOmpModel(ctx.controls.cfg),
-    scopeOverride: override !== undefined,
+    currentModel,
     availableModels,
   });
   if (ctx.fromCardAction) {
@@ -888,13 +887,29 @@ async function applyModel(requested: string, ctx: CommandContext): Promise<void>
     }
   }
 
-  const interrupted = ctx.activeRuns.interrupt(ctx.scope);
-  ctx.sessions.setModel(ctx.scope, selected);
-  await ctx.sessions.flush();
+  const previousPreferences = ctx.controls.cfg.preferences;
+  const {
+    ompModel: _ompModel,
+    codexModel: _codexModel,
+    ...preferences
+  } = previousPreferences ?? {};
+  ctx.controls.cfg.preferences = selected
+    ? { ...preferences, ompModel: selected }
+    : preferences;
+  try {
+    await saveConfig(ctx.controls.cfg, ctx.controls.configPath);
+  } catch (err) {
+    ctx.controls.cfg.preferences = previousPreferences;
+    const message = err instanceof Error ? err.message : 'Unable to save the global model';
+    await finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
+    return;
+  }
+
+  const interruptedRuns = await ctx.activeRuns.stopAll();
   const label = selected ?? 'OMP default';
-  const text = `✅ This Lark session will use \`${label}\` on its next turn.` +
-    (interrupted ? '\n\nThe active run was stopped. Send the next message to resume with this model.' : '');
-  await finishModelAction(ctx, modelSavedCard(selected, interrupted), text);
+  const text = `✅ All Lark sessions will use \`${label}\` on their next turn.` +
+    (interruptedRuns > 0 ? '\n\nActive runs were stopped so the model change takes effect immediately.' : '');
+  await finishModelAction(ctx, modelSavedCard(selected, interruptedRuns > 0), text);
 }
 
 async function cancelModel(ctx: CommandContext): Promise<void> {

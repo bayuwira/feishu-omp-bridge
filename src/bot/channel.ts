@@ -598,7 +598,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   log.info('prompt', 'built', { promptChars: prompt.length, quotes: quotes.length });
 
   const cwd = workspaces.cwdFor(scope) ?? workspaces.cwdFor(chatId) ?? homedir();
-  const selectedModel = sessions.getModel(scope) ?? getOmpModel(controls.cfg);
+  const selectedModel = getOmpModel(controls.cfg);
   const sessionAgentId = isAgyModel(selectedModel) ? 'agy' : 'omp';
   const resumeFrom = sessions.resumeFor(scope, cwd, sessionAgentId);
   if (resumeFrom) {

@@ -126,7 +126,7 @@ export function helpCard(): object {
         '- `/account` — view the current app; `/account change` replaces credentials and reconnects',
         '- `/config` — adjust response mode, tool display, access, and other preferences',
         '- `/status` — show current status',
-        '- `/model [provider/model|agy|default]` — choose an OMP or AGY model for this Lark session',
+        '- `/model [provider/model|agy|default]` — set the OMP or AGY model for all Lark sessions',
         '- `/agy allow <exact-rule>` — permanently approve the exact AGY action returned by the bot (admin only)',
         '- `/stop` — stop the active run; the run card also has a stop button',
         '- `/timeout [N|off|default]` — configure the current session idle timeout',

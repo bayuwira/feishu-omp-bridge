@@ -5,7 +5,6 @@ export interface ModelOption {
 
 export interface ModelFormOptions {
   currentModel?: string;
-  scopeOverride: boolean;
   availableModels: readonly ModelOption[];
   errorMessage?: string;
 }
@@ -13,18 +12,16 @@ export interface ModelFormOptions {
 export function modelFormCard(opts: ModelFormOptions): object {
   const current = opts.currentModel ?? 'OMP default';
   const initialModel =
-    opts.scopeOverride && opts.currentModel && opts.availableModels.some((model) => model.value === opts.currentModel)
+    opts.currentModel && opts.availableModels.some((model) => model.value === opts.currentModel)
       ? opts.currentModel
       : 'default';
   const elements: object[] = [
     {
       tag: 'markdown',
       content:
-        '🤖 **Model for this Lark session**\n\n' +
+        '🤖 **Default model for all Lark sessions**\n\n' +
         `Current: \`${escapeCode(current)}\`\n\n` +
-        (opts.scopeOverride
-          ? '_This session has its own model override._'
-          : '_This session currently inherits the gateway or OMP default._'),
+        '_Changes apply to every direct chat and thread until you choose another model._',
     },
   ];
   if (opts.errorMessage) {
@@ -88,9 +85,9 @@ export function modelFormCard(opts: ModelFormOptions): object {
 export function modelSavedCard(model: string | undefined, interrupted: boolean): object {
   const selected = model ?? 'OMP default';
   return resultCard(
-    'Model updated',
-    `✅ This Lark session will use \`${escapeCode(selected)}\` on its next turn.` +
-      (interrupted ? '\n\nThe active run was stopped. Use **Continue** or send the next message to resume with this model.' : ''),
+    'Global model updated',
+    `✅ All Lark sessions will use \`${escapeCode(selected)}\` on their next turn.` +
+      (interrupted ? '\n\nActive runs were stopped so the model change takes effect immediately.' : ''),
   );
 }
 
