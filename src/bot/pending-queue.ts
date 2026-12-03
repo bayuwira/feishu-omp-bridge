@@ -35,9 +35,13 @@ export class PendingQueue {
     if (!this.path) return;
     try {
       const parsed = JSON.parse(await readFile(this.path, 'utf8')) as StoredQueue;
-      for (const [scope, messages] of Object.entries(parsed.scopes ?? {})) {
-        const valid = messages.filter(isStoredMessage);
-        if (valid.length > 0) this.map.set(scope, { messages: valid });
+      for (const [storedScope, messages] of Object.entries(parsed.scopes ?? {})) {
+        for (const message of messages.filter(isStoredMessage)) {
+          const scope = message.rootId ? `${message.chatId}:${message.rootId}` : storedScope;
+          const existing = this.map.get(scope);
+          if (existing) existing.messages.push(message);
+          else this.map.set(scope, { messages: [message] });
+        }
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;

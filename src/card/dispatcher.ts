@@ -38,20 +38,15 @@ export interface CardDispatchDeps {
 }
 
 export async function handleCardAction(deps: CardDispatchDeps): Promise<void> {
-  const value = deps.evt.action.value;
-  if (!value || typeof value !== 'object') return;
-  const payload = value as Record<string, unknown>;
+  const payload = cardActionPayload(deps.evt);
+  if (!payload) return;
 
   const operatorId = deps.evt.operator.openId;
   const chatId = deps.evt.chatId;
 
-  // CardKit 2.0 form submits drop user-input values from action.value; they
-  // arrive on raw.action.form_value. The SDK forwards the raw event when
-  // includeRawEvent: true is set on the channel options.
-  const raw = (deps.evt as CardActionEvent & { raw?: unknown }).raw as
-    | { action?: { form_value?: Record<string, unknown> } }
-    | undefined;
-  const formValue = raw?.action?.form_value;
+  // CardKit form values arrive on raw.action.form_value. Standalone selects
+  // instead put the selected option on the normalized action.
+  const formValue = cardActionFormValue(deps.evt);
 
   // Resolve the click's session scope. Native group threads need the
   // carrier message's thread_id so the action targets the right session.
@@ -121,6 +116,32 @@ export async function handleCardAction(deps: CardDispatchDeps): Promise<void> {
   } catch (err) {
     log.fail('cardAction', err, { cmd });
   }
+}
+
+export function cardActionPayload(
+  evt: CardActionEvent,
+): Record<string, unknown> | undefined {
+  const value = evt.action.value;
+  if (value && typeof value === 'object') return value as Record<string, unknown>;
+  if (evt.action.tag === 'select_static' && typeof evt.action.option === 'string') {
+    return { cmd: 'model.provider' };
+  }
+  return undefined;
+}
+
+export function cardActionFormValue(
+  evt: CardActionEvent,
+): Record<string, unknown> | undefined {
+  const raw = evt.raw as
+    | { action?: { form_value?: Record<string, unknown> } }
+    | undefined;
+  const formValue = raw?.action?.form_value;
+  if (formValue) return formValue;
+  const { name, option } = evt.action;
+  if (evt.action.tag === 'select_static' && typeof option === 'string') {
+    return { [name ?? 'provider']: option };
+  }
+  return undefined;
 }
 
 async function resolveScope(

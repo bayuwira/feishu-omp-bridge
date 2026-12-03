@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LarkChannel } from '@larksuiteoapi/node-sdk';
-import { scopeFor } from './scope';
+import { scopeFor, scopeForMessage } from './scope';
 
 describe('Lark session scopes', () => {
   it('isolates native threads in regular and topic groups', async () => {
@@ -10,6 +10,28 @@ describe('Lark session scopes', () => {
 
     await expect(scopeFor(channel, 'chat-1', 'thread-1', groupCache as never)).resolves.toBe('chat-1:thread-1');
     await expect(scopeFor(channel, 'chat-1', 'thread-2', topicCache as never)).resolves.toBe('chat-1:thread-2');
+  });
+
+  it('keeps replies on the top-level message scope instead of the generated thread id', async () => {
+    const channel = {} as LarkChannel;
+    const groupCache = { resolve: async () => 'group' as const };
+
+    await expect(scopeForMessage(channel, {
+      messageId: 'reply-1',
+      chatId: 'chat-1',
+      chatType: 'group',
+      senderId: 'user-1',
+      content: 'resume',
+      rawContentType: 'text',
+      resources: [],
+      mentions: [],
+      mentionAll: false,
+      mentionedBot: true,
+      rootId: 'root-message-1',
+      threadId: 'generated-thread-1',
+      replyToMessageId: 'root-message-1',
+      createTime: Date.now(),
+    }, groupCache as never)).resolves.toBe('chat-1:root-message-1');
   });
 
   it('keeps direct messages shared and isolates every top-level group post', async () => {

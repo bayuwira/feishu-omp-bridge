@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NormalizedMessage } from '@larksuiteoapi/node-sdk';
@@ -62,6 +62,32 @@ describe('Lark router durable state', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(flushed).toEqual([['message-1', 'message-2']]);
     await restarted.close();
+  });
+
+  it('migrates queued thread-id entries to the root-message session scope', async () => {
+    vi.useFakeTimers();
+    const dir = await mkdtemp(join(tmpdir(), 'lark-queue-root-'));
+    const path = join(dir, 'queue.json');
+    const reply = {
+      ...message('message-1'),
+      rootId: 'root-message-1',
+      threadId: 'generated-thread-1',
+      replyToMessageId: 'root-message-1',
+    };
+    await writeFile(path, JSON.stringify({
+      scopes: { 'chat-1:generated-thread-1': [reply] },
+    }));
+
+    const flushed: string[] = [];
+    const queue = new PendingQueue(10, (scope) => flushed.push(scope), path);
+    await queue.load();
+    expect(queue.size('chat-1:root-message-1')).toBe(1);
+    expect(queue.size('chat-1:generated-thread-1')).toBe(0);
+
+    queue.start();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(flushed).toEqual(['chat-1:root-message-1']);
+    await queue.close();
   });
 });
 

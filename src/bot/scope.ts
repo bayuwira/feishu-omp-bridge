@@ -27,5 +27,5 @@ export async function scopeForMessage(
   msg: NormalizedMessage,
   cache: ChatModeCache,
 ): Promise<string> {
-  return scopeFor(channel, msg.chatId, msg.threadId, cache, msg.messageId);
+  return scopeFor(channel, msg.chatId, msg.rootId ?? msg.threadId, cache, msg.messageId);
 }

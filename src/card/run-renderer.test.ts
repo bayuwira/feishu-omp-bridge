@@ -104,4 +104,16 @@ describe('Lark run observability', () => {
     expect(approvedCard).toContain('AGY permission saved. Continuing automatically.');
     expect(approvedCard).not.toContain('\"action\":\"confirm\"');
   });
+
+  it('keeps rendered cards within the Lark five-table limit', () => {
+    const tables = Array.from(
+      { length: 6 },
+      (_, index) => `| Name | Value |\n| --- | --- |\n| row ${index + 1} | value ${index + 1} |`,
+    ).join('\n\n');
+    const state = reduce(initialState, { type: 'text', delta: tables });
+    const rendered = JSON.stringify(renderCard(state));
+
+    expect(rendered.match(/(?<!\\)\| --- (?<!\\)\| --- (?<!\\)\|/g) ?? []).toHaveLength(5);
+    expect(rendered).toContain('\\\\| Name \\\\| Value \\\\|');
+  });
 });

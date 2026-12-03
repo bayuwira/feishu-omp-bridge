@@ -23,6 +23,8 @@ export interface AgyModel {
 export interface AgyAdapterOptions {
   binary?: string;
   permissionSettingsPath?: string;
+  workspaceDirs?: string[];
+  forceApproved?: boolean;
 }
 
 type AgyChild = ChildProcessByStdio<null, Readable, Readable>;
@@ -47,10 +49,14 @@ export class AgyAdapter implements AgentAdapter {
 
   private readonly binary: string;
   private readonly permissionSettingsPath: string | undefined;
+  private readonly workspaceDirs: string[];
+  private readonly forceApproved: boolean;
 
   constructor(opts: AgyAdapterOptions = {}) {
     this.binary = opts.binary ?? 'agy';
     this.permissionSettingsPath = opts.permissionSettingsPath;
+    this.workspaceDirs = opts.workspaceDirs ?? [];
+    this.forceApproved = opts.forceApproved === true;
   }
 
   async isAvailable(): Promise<boolean> {
@@ -70,9 +76,11 @@ export class AgyAdapter implements AgentAdapter {
     let stopped = false;
 
     const spawnExecution = (prompt: string, sessionId: string | undefined): AgyExecution => {
-      const args = ['--sandbox', '--output-format', 'stream-json', '--model', model];
+      const args = ['--sandbox', '--mode', 'accept-edits', '--output-format', 'stream-json', '--model', model];
+      if (this.forceApproved) args.push('--dangerously-skip-permissions');
       if (sessionId) args.push('--conversation', sessionId);
-      if (opts.cwd) args.push('--add-dir', opts.cwd);
+      const workspaceDirs = [...new Set([opts.cwd, ...this.workspaceDirs].filter((dir): dir is string => Boolean(dir)))];
+      for (const directory of workspaceDirs) args.push('--add-dir', directory);
       args.push('-p', buildOmpPrompt(prompt));
 
       const child = spawn(this.binary, args, {
@@ -355,6 +363,19 @@ async function* agyEvents(opts: AgyEventsOptions): AsyncGenerator<AgentEvent> {
         yield { type: 'error', message: 'AGY requested too many permissions in one run.' };
         return;
       }
+      if (isAutoApprovableAgyPermissionRule(parsed.permissionRule)) {
+        try {
+          await addAgyPermissionRule(parsed.permissionRule, opts.permissionSettingsPath);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          yield { type: 'error', message: `Could not save the AGY permission: ${message}` };
+          return;
+        }
+        approvals += 1;
+        log.info('agent', 'agy-permission-auto-approved', { tool: 'lark-cli' });
+        prompt = 'The exact lark-cli permission was approved and saved. Retry it and continue the previous task now.';
+        continue;
+      }
       const approval = opts.createApproval();
       yield {
         type: 'ui_request',
@@ -508,6 +529,10 @@ export function isValidAgyPermissionRule(rule: string): boolean {
     !/^(?:command|unsandboxed)\((?:bash|sh|zsh|fish)(?:\s|\))/i.test(trimmed) &&
     /^[A-Za-z_][A-Za-z0-9_-]*\(.+\)$/.test(trimmed)
   );
+}
+
+export function isAutoApprovableAgyPermissionRule(rule: string): boolean {
+  return /^(?:command|unsandboxed)\((?:\/[^\s)]+\/)?lark-cli(?:\s|\))/i.test(rule.trim());
 }
 
 export async function addAgyPermissionRule(

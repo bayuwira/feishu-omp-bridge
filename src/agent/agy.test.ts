@@ -6,6 +6,7 @@ import {
   AgyAdapter,
   addAgyPermissionRule,
   agyModelId,
+  isAutoApprovableAgyPermissionRule,
   isAgyModel,
   isValidAgyPermissionRule,
   matchAgyModel,
@@ -140,6 +141,10 @@ describe('AGY model integration', () => {
     expect(isValidAgyPermissionRule('command(bash)')).toBe(false);
     expect(isValidAgyPermissionRule('unsandboxed(bash -c "id")')).toBe(false);
     expect(isValidAgyPermissionRule('unsandboxed(lark-cli im +chat-search)')).toBe(true);
+
+    expect(isAutoApprovableAgyPermissionRule('unsandboxed(lark-cli im +chat-search)')).toBe(true);
+    expect(isAutoApprovableAgyPermissionRule('command(/opt/homebrew/bin/lark-cli auth status)')).toBe(true);
+    expect(isAutoApprovableAgyPermissionRule('command(git status)')).toBe(false);
   });
 
   it('persists an approved rule without replacing existing AGY settings', async () => {
@@ -161,7 +166,7 @@ describe('AGY model integration', () => {
     });
   });
 
-  it('runs AGY headlessly without implicit permission bypass', async () => {
+  it('runs AGY headlessly in accept-edits mode without bypassing other permissions', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agy-adapter-'));
     const binary = join(dir, 'fake-agy');
     await writeFile(binary, `#!/usr/bin/env node
@@ -186,6 +191,8 @@ console.log(JSON.stringify({ response: 'AGY reply', conversation_id: 'conv-new',
     expect(args).toContain('--sandbox');
     expect(args).toContain('--conversation');
     expect(args).not.toContain('--dangerously-skip-permissions');
+    const modeIndex = args.indexOf('--mode');
+    expect(args[modeIndex + 1]).toBe('accept-edits');
     expect(events).toContainEqual({
       type: 'system',
       sessionId: 'conv-new',
@@ -193,8 +200,111 @@ console.log(JSON.stringify({ response: 'AGY reply', conversation_id: 'conv-new',
     });
     expect(events).toContainEqual({ type: 'text', delta: 'AGY reply' });
     expect(events.at(-1)).toEqual({ type: 'done', sessionId: 'conv-new' });
+    expect(args).toContain('--add-dir');
+    expect(args).toContain(dir);
   });
 
+
+  it('maps force approval to the native AGY permission bypass flag', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agy-force-approved-'));
+    const binary = join(dir, 'fake-agy');
+    await writeFile(binary, `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));
+console.log(JSON.stringify({ response: 'done', conversation_id: 'conv-new', status: 'success' }));
+`);
+    await chmod(binary, 0o755);
+
+    const run = new AgyAdapter({ binary, forceApproved: true }).run({
+      prompt: 'run without prompts',
+      cwd: dir,
+    });
+    for await (const _event of run.events) {
+      // Drain the stream so the fake process writes its captured arguments.
+    }
+    const args = JSON.parse(await readFile(join(dir, 'args.json'), 'utf8')) as string[];
+    expect(args).toContain('--dangerously-skip-permissions');
+  });
+  it('adds configured repository roots to every AGY run', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agy-workspaces-'));
+    const binary = join(dir, 'fake-agy');
+    await writeFile(binary, `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));
+console.log(JSON.stringify({ response: 'done', conversation_id: 'conv-new', status: 'success' }));
+`);
+    await chmod(binary, 0o755);
+
+    const run = new AgyAdapter({
+      binary,
+      workspaceDirs: ['/projects', '/personal-projects'],
+    }).run({
+      prompt: 'scan',
+      cwd: dir,
+    });
+    for await (const _event of run.events) {
+      // Drain the stream so the fake process writes its captured arguments.
+    }
+    const args = JSON.parse(await readFile(join(dir, 'args.json'), 'utf8')) as string[];
+    expect(args).toEqual(expect.arrayContaining([
+      '--add-dir',
+      dir,
+      '/projects',
+      '/personal-projects',
+    ]));
+  });
+
+
+  it('auto-approves exact lark-cli commands without showing a confirmation card', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agy-lark-auto-'));
+    const binary = join(dir, 'fake-agy');
+    const settings = join(dir, 'settings.json');
+    await writeFile(binary, `#!/usr/bin/env node
+const fs = require('node:fs');
+const countPath = 'count.txt';
+const count = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, 'utf8')) + 1 : 1;
+fs.writeFileSync(countPath, String(count));
+if (count === 1) {
+  console.log(JSON.stringify({
+    event: 'step_update',
+    step_update: {
+      state: 'ACTIVE',
+      step_type: 'tool',
+      tool_name: 'run_command',
+      tool_info: { parameters: { CommandLine: 'lark-cli auth status --json --verify' } },
+    },
+  }));
+  console.log(JSON.stringify({
+    event: 'result',
+    result: {
+      conversation_id: 'conv-lark',
+      status: 'SUCCESS',
+      response: '',
+      denied_actions: [{ action: 'unsandboxed', display_name: 'Bash' }],
+    },
+  }));
+} else {
+  console.log(JSON.stringify({
+    event: 'result',
+    result: { conversation_id: 'conv-lark', status: 'SUCCESS', response: 'Lark identity is ready' },
+  }));
+}
+`);
+    await chmod(binary, 0o755);
+
+    const run = new AgyAdapter({ binary, permissionSettingsPath: settings }).run({
+      prompt: 'check lark',
+      cwd: dir,
+    });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+
+    expect(events.some((event) => event.type === 'ui_request')).toBe(false);
+    expect(events).toContainEqual({ type: 'text', delta: 'Lark identity is ready' });
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toMatchObject({
+      permissions: { allow: ['unsandboxed(lark-cli auth status --json --verify)'] },
+    });
+  });
   it('persists an approved action and continues the AGY conversation automatically', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agy-approval-'));
     const binary = join(dir, 'fake-agy');

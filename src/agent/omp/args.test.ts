@@ -51,4 +51,21 @@ describe('buildOmpArgs', () => {
     expect(args).toContain('--tools');
     expect(args).toContain('read,bash,edit');
   });
+
+  it('adds every configured workspace directory', () => {
+    const args = buildOmpArgs({
+      prompt: 'scan',
+      cwd: '/repo',
+      workspaceDirs: ['/projects', '/personal-projects'],
+    });
+    expect(args).toEqual([
+      '--mode',
+      'rpc',
+      '--no-title',
+      '--add-dir',
+      '/projects',
+      '--add-dir',
+      '/personal-projects',
+    ]);
+  });
 });

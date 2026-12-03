@@ -26,6 +26,7 @@ import type { AppConfig } from '../config/schema';
 import {
   getAgentStopGraceMs,
   getAgyBinary,
+  getAgyForceApproved,
   getOmpModel,
   getMaxConcurrentRuns,
   getCommandPrefixes,
@@ -34,8 +35,10 @@ import {
   getRequireMentionInGroup,
   getRunIdleTimeoutMs,
   getShowToolCalls,
+  getWorkspaceDirs,
   isChatAllowed,
   isUserAllowed,
+  isAdmin,
 } from '../config/schema';
 import { scopeForMessage } from './scope';
 import { resolveAppSecret } from '../config/secret-resolver';
@@ -534,7 +537,7 @@ interface AgentStreamHooks {
   onUiCancel(targetId: string): Promise<void>;
 }
 
-async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
+export async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const {
     channel,
     agent,
@@ -552,6 +555,23 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   const firstMsg = batch[0];
   const lastMsg = batch[batch.length - 1];
   if (!firstMsg || !lastMsg) return;
+
+  const selectedModel = getOmpModel(controls.cfg);
+  const sessionAgentId = isAgyModel(selectedModel) ? 'agy' : 'omp';
+  const forceApproval =
+    sessionAgentId === 'agy'
+      ? resolveAgyForceApproval(lastMsg.content, isAdmin(controls.cfg, lastMsg.senderId))
+      : { prompt: lastMsg.content, requested: false, forceApproved: false };
+  const promptBatch = forceApproval.requested
+    ? [...batch.slice(0, -1), { ...lastMsg, content: forceApproval.prompt }]
+    : batch;
+  const promptLastMsg = promptBatch[promptBatch.length - 1] ?? lastMsg;
+  if (forceApproval.requested) {
+    log.info('agent', 'agy-inline-force-approval', {
+      allowed: forceApproval.forceApproved,
+      sender: lastMsg.senderId.slice(-6),
+    });
+  }
 
   const chatId = firstMsg.chatId;
   const threadId = firstMsg.threadId;
@@ -594,12 +614,10 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     }
   }
 
-  const prompt = buildPrompt(batch, attachments, quotes);
+  const prompt = buildPrompt(promptBatch, attachments, quotes);
   log.info('prompt', 'built', { promptChars: prompt.length, quotes: quotes.length });
 
   const cwd = workspaces.cwdFor(scope) ?? workspaces.cwdFor(chatId) ?? homedir();
-  const selectedModel = getOmpModel(controls.cfg);
-  const sessionAgentId = isAgyModel(selectedModel) ? 'agy' : 'omp';
   const resumeFrom = sessions.resumeFor(scope, cwd, sessionAgentId);
   if (resumeFrom) {
     log.info('session', 'resume', { sessionId: resumeFrom, cwd, agent: sessionAgentId });
@@ -623,7 +641,11 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
 
   const runAgent =
     sessionAgentId === 'agy'
-      ? new AgyAdapter({ binary: getAgyBinary(controls.cfg) })
+      ? new AgyAdapter({
+          binary: getAgyBinary(controls.cfg),
+          workspaceDirs: getWorkspaceDirs(controls.cfg),
+          forceApproved: getAgyForceApproved(controls.cfg) || forceApproval.forceApproved,
+        })
       : agent;
   const run = runAgent.run({
     prompt,
@@ -661,7 +683,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   };
   const runInitialState: RunState = {
     ...initialState,
-    taskTitle: taskTitleFromMessage(lastMsg),
+    taskTitle: taskTitleFromMessage(promptLastMsg),
   };
 
   // Per-user-message reply windows. The whole run still flows through ONE
@@ -868,6 +890,15 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       // anything was painted, finalizeWindow recalls it instead of surfacing
       // a "(no content)" card.
       window = openWindow(lastMsg.messageId, renderCard(runInitialState, scope));
+      try {
+        // Never run an agent without a visible progress/control surface. A
+        // failed initial send otherwise leaves approvals hidden and blocks
+        // every later message queued for this thread.
+        await window.ctrl;
+      } catch (err) {
+        await run.stop().catch((stopErr) => log.fail('agent', stopErr, { step: 'initial-card-failure-stop' }));
+        throw err;
+      }
       await processAgentStream(
         handle,
         sessions,
@@ -1097,6 +1128,22 @@ function taskTitleFromMessage(message: NormalizedMessage): string {
     .trim();
   const firstLine = content.split(/\r?\n/, 1)[0]?.replace(/\s+/g, ' ').trim() || 'New request';
   return firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine;
+}
+
+const AGY_FORCE_APPROVED_SUFFIX = /(?:^|\s)--force-approved\s*$/;
+
+export function resolveAgyForceApproval(
+  content: string,
+  admin: boolean,
+): { prompt: string; requested: boolean; forceApproved: boolean } {
+  if (!AGY_FORCE_APPROVED_SUFFIX.test(content)) {
+    return { prompt: content, requested: false, forceApproved: false };
+  }
+  return {
+    prompt: content.replace(AGY_FORCE_APPROVED_SUFFIX, '').trimEnd(),
+    requested: true,
+    forceApproved: admin,
+  };
 }
 
 function buildPrompt(

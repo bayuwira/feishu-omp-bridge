@@ -119,12 +119,13 @@ export function scheduleManagedCardUpdate(
   channel: LarkChannel,
   messageId: string,
   card: object,
+  delayMs = 0,
 ): void {
   setTimeout(() => {
     void updateManagedCard(channel, messageId, card).catch((err) => {
       log.fail('card', err, { step: 'managed-update-after-action', messageId });
     });
-  }, 0);
+  }, delayMs);
 }
 
 /** True iff we have the card_id mapping for this messageId. */

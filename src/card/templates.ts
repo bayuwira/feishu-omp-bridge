@@ -74,6 +74,7 @@ export interface StatusInfo {
   chatMode: 'p2p' | 'group' | 'topic';
   threadScoped?: boolean;
   model?: string;
+  forceApproved?: boolean;
   queueDepth?: number;
   linkedFiles?: string[];
 }
@@ -95,6 +96,9 @@ export function statusCard(info: StatusInfo): object {
     `🤖 **agent**: ${escapeMd(info.agentName)}`,
     `🧠 **model**: \`${escapeCode(info.model ?? 'OMP default')}\``,
   ];
+  if (info.forceApproved !== undefined) {
+    lines.push(`🔓 **AGY force approval**: ${info.forceApproved ? 'enabled' : 'disabled'}`);
+  }
   if (info.linkedFiles?.length) {
     lines.push(`📎 **linked project files**:\n${info.linkedFiles.map((file) => `- \`${escapeCode(file)}\``).join('\n')}`);
   } else {
@@ -126,7 +130,7 @@ export function helpCard(): object {
         '- `/account` — view the current app; `/account change` replaces credentials and reconnects',
         '- `/config` — adjust response mode, tool display, access, and other preferences',
         '- `/status` — show current status',
-        '- `/model [provider/model|agy|default]` — set the OMP or AGY model for all Lark sessions',
+        '- `/model [provider/model|agy|default] [--force-approved]` — set the model globally; force approval is AGY-only and administrator-only',
         '- `/agy allow <exact-rule>` — permanently approve the exact AGY action returned by the bot (admin only)',
         '- `/stop` — stop the active run; the run card also has a stop button',
         '- `/timeout [N|off|default]` — configure the current session idle timeout',

@@ -63,9 +63,9 @@ describe('English Lark surfaces', () => {
       configCancelledCard(),
       modelFormCard({
         currentModel: 'agy/gemini-4-hydrogen-high',
+        providerLabel: 'Antigravity (AGY)',
         availableModels: [
-          { value: 'openai/gpt-5.6-sol', label: 'OMP · openai/gpt-5.6-sol' },
-          { value: 'agy/gemini-4-hydrogen-high', label: 'AGY · Gemini 4 Hydrogen (High)' },
+          { value: 'agy/gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
         ],
       }),
       modelSavedCard('openai/gpt-5.6-sol', false),

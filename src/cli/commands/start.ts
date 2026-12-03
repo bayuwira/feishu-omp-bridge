@@ -15,6 +15,7 @@ import {
   getRouterStateDir,
   getOmpThinking,
   getOmpTools,
+  getWorkspaceDirs,
   isComplete,
   secretKeyForApp,
 } from '../../config/schema';
@@ -90,6 +91,7 @@ export async function runStart(opts: StartOptions): Promise<void> {
     sessionDir: getOmpSessionDir(cfg),
     thinking: getOmpThinking(cfg),
     tools: getOmpTools(cfg),
+    workspaceDirs: getWorkspaceDirs(cfg),
   });
   if (!(await agent.isAvailable())) {
     console.error('✗ OMP CLI was not found. Install and configure Oh My Pi first:');

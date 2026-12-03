@@ -96,6 +96,8 @@ export interface AppPreferences {
   ompBinary?: string;
   /** Antigravity CLI executable name or path. Default: agy. */
   agyBinary?: string;
+  /** Pass AGY's native permission bypass flag for every AGY run. */
+  agyForceApproved?: boolean;
   /** Gateway-wide model for every Lark session. `agy/...` selects AGY;
    * empty means OMP config decides. */
   ompModel?: string;
@@ -105,6 +107,8 @@ export interface AppPreferences {
   ompSessionDir?: string;
   /** Optional comma-separated OMP tool allowlist passed as `--tools`. */
   ompTools?: string;
+  /** Extra repository roots passed to both OMP and AGY as repeatable `--add-dir` flags. */
+  workspaceDirs?: string[];
   /** Legacy Codex executable name or path. Used only when `ompBinary` is absent. */
   codexBinary?: string;
   /** Legacy Codex model. Used only when `ompModel` is absent. */
@@ -232,6 +236,10 @@ export function getAgyBinary(cfg: AppConfig): string {
   return raw.trim();
 }
 
+export function getAgyForceApproved(cfg: AppConfig): boolean {
+  return cfg.preferences?.agyForceApproved === true;
+}
+
 export function getOmpModel(cfg: AppConfig): string | undefined {
   const raw = cfg.preferences?.ompModel ?? cfg.preferences?.codexModel;
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
@@ -254,6 +262,15 @@ export function getOmpTools(cfg: AppConfig): string | undefined {
   const raw = cfg.preferences?.ompTools;
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
   return raw.trim();
+}
+
+export function getWorkspaceDirs(cfg: AppConfig): string[] {
+  const configured = cfg.preferences?.workspaceDirs;
+  if (!Array.isArray(configured)) return [];
+  return configured
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.trim())
+    .filter((entry, index, all) => entry.length > 0 && all.indexOf(entry) === index);
 }
 
 export function getMessageReplyMode(cfg: AppConfig): MessageReplyMode {

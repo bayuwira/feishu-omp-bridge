@@ -62,4 +62,17 @@ describe('managed CardKit lifecycle', () => {
     await vi.runAllTimersAsync();
     expect(update).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps navigation updates behind the client callback settle window', async () => {
+    vi.useFakeTimers();
+    const { channel, update } = makeChannel();
+    await sendManagedCard(channel, 'chat-1', { schema: '2.0' }, 'root-1', true);
+
+    scheduleManagedCardUpdate(channel, 'message-1', { step: 'models' }, 1_000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(update).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
 });

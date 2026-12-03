@@ -18,6 +18,7 @@ export interface OmpAdapterOptions {
   sessionDir?: string;
   thinking?: string;
   tools?: string;
+  workspaceDirs?: string[];
 }
 
 type OmpChild = ChildProcessByStdio<Writable, Readable, Readable>;
@@ -30,12 +31,14 @@ export class OmpAdapter implements AgentAdapter {
   private readonly sessionDir: string | undefined;
   private readonly thinking: string | undefined;
   private readonly tools: string | undefined;
+  private readonly workspaceDirs: string[];
 
   constructor(opts: OmpAdapterOptions = {}) {
     this.binary = opts.binary ?? 'omp';
     this.sessionDir = opts.sessionDir;
     this.thinking = opts.thinking;
     this.tools = opts.tools;
+    this.workspaceDirs = opts.workspaceDirs ?? [];
   }
 
   async isAvailable(): Promise<boolean> {
@@ -54,6 +57,7 @@ export class OmpAdapter implements AgentAdapter {
       sessionDir: this.sessionDir,
       thinking: this.thinking,
       tools: this.tools,
+      workspaceDirs: this.workspaceDirs,
     });
     await runCompactCommand(this.binary, args, opts.cwd);
   }
@@ -64,6 +68,7 @@ export class OmpAdapter implements AgentAdapter {
       sessionDir: this.sessionDir,
       thinking: this.thinking,
       tools: this.tools,
+      workspaceDirs: this.workspaceDirs,
     });
     const child = spawn(this.binary, args, {
       cwd: opts.cwd,

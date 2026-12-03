@@ -225,6 +225,7 @@ The QR wizard writes the app credentials and normally moves the App Secret into 
   "preferences": {
     "ompBinary": "omp",
     "ompSessionDir": "~/.feishu-omp-bridge/omp-sessions",
+    "workspaceDirs": ["/Users/me/Documents/Project", "/Users/me/Documents/Personal Project"],
     "messageReply": "markdown",
     "showToolCalls": true,
     "maxConcurrentRuns": 10,
@@ -243,6 +244,8 @@ The QR wizard writes the app credentials and normally moves the App Secret into 
 | `ompThinking` | OMP default | Thinking level passed to `omp --thinking`. |
 | `ompSessionDir` | `~/.feishu-omp-bridge/omp-sessions` | Directory used for bridge-owned OMP sessions. |
 | `ompTools` | OMP default | Comma-separated allowlist passed to `omp --tools`. |
+| `workspaceDirs` | `[]` | Additional repository roots passed to OMP and AGY through repeatable `--add-dir` flags. |
+| `AGY execution` | sandbox + `--mode accept-edits` | Workspace file edits run without headless approval failures; commands still keep AGY's permission checks. Exact `lark-cli` commands are persisted and retried without a card; other denied actions still require administrator approval. The bridge never uses `--dangerously-skip-permissions`. |
 | `messageReply` | `markdown` | `card`, streaming `markdown`, or one-shot `text`. `card` provides the richest UI. |
 | `showToolCalls` | `true` | Show tool call panels/lines in the reply. |
 | `maxConcurrentRuns` | `10` | Global concurrent-run limit; values are clamped to `1..50`. |

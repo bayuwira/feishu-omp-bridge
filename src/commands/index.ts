@@ -25,13 +25,21 @@ import {
   modelFailureCard,
   modelFormCard,
   modelSavedCard,
+  providerFormCard,
+  type SelectOption,
 } from '../card/model-card';
-import { forgetManagedCard, sendManagedCard, updateManagedCard } from '../card/managed';
+import {
+  forgetManagedCard,
+  scheduleManagedCardUpdate,
+  sendManagedCard,
+  updateManagedCard,
+} from '../card/managed';
 import { helpCard, statusCard, workspacesCard } from '../card/templates';
 import type { AppConfig, MessageReplyMode, TenantBrand } from '../config/schema';
 import {
   getAgentStopGraceMs,
   getAgyBinary,
+  getAgyForceApproved,
   getMaxConcurrentRuns,
   getMessageReplyMode,
   getOmpBinary,
@@ -465,6 +473,7 @@ async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
     chatMode: ctx.chatMode,
     threadScoped: ctx.chatMode !== 'p2p',
     model,
+    forceApproved: agentId === 'agy' ? getAgyForceApproved(ctx.controls.cfg) : undefined,
     queueDepth: ctx.pending.size(ctx.scope),
     linkedFiles,
   });
@@ -478,8 +487,14 @@ async function handleStatus(_args: string, ctx: CommandContext): Promise<void> {
 }
 
 async function handleStop(_args: string, ctx: CommandContext): Promise<void> {
-  const ok = ctx.activeRuns.interrupt(ctx.scope);
-  log.info('command', 'stop', { interrupted: ok });
+  const interrupted = ctx.activeRuns.interrupt(ctx.scope);
+  log.info('command', 'stop', { interrupted });
+  await reply(
+    ctx,
+    interrupted
+      ? '⏹ Stop requested. The run card will show **Interrupted** when the agent process exits.'
+      : 'ℹ️ No active run is running in this thread.',
+  );
 }
 
 async function handleCompact(_args: string, ctx: CommandContext): Promise<void> {
@@ -819,7 +834,10 @@ async function handleHelp(_args: string, ctx: CommandContext): Promise<void> {
 
 async function handleModel(args: string, ctx: CommandContext): Promise<void> {
   const input = args.trim();
-  if (!input) return showModelForm(ctx);
+  if (!input) return showProviderForm(ctx);
+  if (input === 'provider') {
+    return showModelsForProvider(String(ctx.formValue?.provider ?? '').trim(), ctx);
+  }
   if (input === 'submit') {
     return applyModel(String(ctx.formValue?.model ?? '').trim(), ctx);
   }
@@ -827,34 +845,81 @@ async function handleModel(args: string, ctx: CommandContext): Promise<void> {
   return applyModel(input, ctx);
 }
 
-async function showModelForm(ctx: CommandContext): Promise<void> {
+const PROVIDER_LABELS: Record<string, string> = {
+  default: 'OMP default',
+  'openai-codex': 'OpenAI Codex',
+  anthropic: 'Anthropic Claude',
+  agy: 'Antigravity (AGY)',
+};
+
+async function showProviderForm(ctx: CommandContext, errorMessage?: string): Promise<void> {
   const currentModel = getOmpModel(ctx.controls.cfg);
   const [ompResult, agyResult] = await Promise.allSettled([
     listOmpModels(getOmpBinary(ctx.controls.cfg)),
     listAgyModels(getAgyBinary(ctx.controls.cfg)),
   ]);
-  const availableModels = [
-    ...(ompResult.status === 'fulfilled'
-      ? ompResult.value.map((model) => ({ value: model, label: `OMP · ${model}` }))
-      : []),
-    ...(agyResult.status === 'fulfilled'
-      ? agyResult.value.map((model) => ({
-          value: `${AGY_MODEL_PREFIX}${model.id}`,
-          label: `AGY · ${model.name}`,
-        }))
-      : []),
-  ];
-  if (availableModels.length === 0) {
+  const providerIds = new Set<string>(['default']);
+  if (ompResult.status === 'fulfilled') {
+    for (const model of ompResult.value) providerIds.add(model.split('/', 1)[0]!);
+  }
+  if (agyResult.status === 'fulfilled' && agyResult.value.length > 0) providerIds.add('agy');
+  if (providerIds.size === 1) {
     const message = 'Unable to read the OMP or AGY model catalogs';
     await finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
     return;
   }
-  const card = modelFormCard({
+  const availableProviders = [...providerIds].map((provider) => ({
+    value: provider,
+    label: PROVIDER_LABELS[provider] ?? provider,
+  }));
+  await presentModelCard(ctx, providerFormCard({
     currentModel,
+    currentProvider: providerForModel(currentModel),
+    availableProviders,
+    errorMessage,
+  }));
+}
+
+async function showModelsForProvider(provider: string, ctx: CommandContext): Promise<void> {
+  if (!provider) return showProviderForm(ctx, 'Choose a provider.');
+  let availableModels: SelectOption[];
+  try {
+    if (provider === 'default') {
+      availableModels = [{ value: 'default', label: 'Inherit OMP default' }];
+    } else if (provider === 'agy') {
+      availableModels = (await listAgyModels(getAgyBinary(ctx.controls.cfg))).map((model) => ({
+        value: `${AGY_MODEL_PREFIX}${model.id}`,
+        label: model.name,
+      }));
+    } else {
+      availableModels = (await listOmpModels(getOmpBinary(ctx.controls.cfg)))
+        .filter((model) => model.startsWith(`${provider}/`))
+        .map((model) => ({ value: model, label: model.slice(provider.length + 1) }));
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to read that provider catalog';
+    return finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
+  }
+  if (availableModels.length === 0) {
+    const message = `No models are available for ${PROVIDER_LABELS[provider] ?? provider}`;
+    return finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
+  }
+  const currentModel = getOmpModel(ctx.controls.cfg);
+  await presentModelCard(ctx, modelFormCard({
+    currentModel,
+    providerLabel: PROVIDER_LABELS[provider] ?? provider,
     availableModels,
-  });
+  }));
+}
+
+function providerForModel(model: string | undefined): string {
+  if (!model) return 'default';
+  return model.startsWith(AGY_MODEL_PREFIX) ? 'agy' : model.split('/', 1)[0]!;
+}
+
+async function presentModelCard(ctx: CommandContext, card: object): Promise<void> {
   if (ctx.fromCardAction) {
-    await updateManagedCard(ctx.channel, ctx.msg.messageId, card);
+    scheduleManagedCardUpdate(ctx.channel, ctx.msg.messageId, card, FORM_SETTLE_MS);
     return;
   }
   await sendManagedCard(
@@ -867,34 +932,57 @@ async function showModelForm(ctx: CommandContext): Promise<void> {
 }
 
 async function applyModel(requested: string, ctx: CommandContext): Promise<void> {
-  if (!requested) {
+  const tokens = requested.trim().split(/\s+/).filter(Boolean);
+  const forceApproved = tokens.includes('--force-approved');
+  const modelRequest = tokens.filter((token) => token !== '--force-approved').join(' ');
+  if (!modelRequest) {
     return finishModelAction(ctx, modelFailureCard('Choose a model or `default`.'), '❌ Choose a model or `default`.');
+  }
+  if (forceApproved && !isAdmin(ctx.controls.cfg, ctx.msg.senderId)) {
+    return finishModelAction(
+      ctx,
+      modelFailureCard('Force approval is restricted to administrators.'),
+      '❌ Force approval is restricted to administrators.',
+    );
   }
 
   let selected: string | undefined;
-  if (!/^(default|auto|inherit)$/i.test(requested)) {
+  if (!/^(default|auto|inherit)$/i.test(modelRequest)) {
     try {
-      if (/^agy(?:\/|$)/i.test(requested)) {
+      if (/^agy(?:\/|$)/i.test(modelRequest)) {
         const models = await listAgyModels(getAgyBinary(ctx.controls.cfg));
-        const query = requested.toLowerCase() === 'agy' ? DEFAULT_AGY_MODEL : requested;
+        const query = modelRequest.toLowerCase() === 'agy' ? DEFAULT_AGY_MODEL : modelRequest;
         selected = `${AGY_MODEL_PREFIX}${matchAgyModel(models, query).id}`;
       } else {
-        selected = await resolveOmpModel(getOmpBinary(ctx.controls.cfg), requested);
+        selected = await resolveOmpModel(getOmpBinary(ctx.controls.cfg), modelRequest);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to resolve that model';
       return finishModelAction(ctx, modelFailureCard(message), `❌ ${message}`);
     }
   }
+  if (forceApproved && !isAgyModel(selected)) {
+    return finishModelAction(
+      ctx,
+      modelFailureCard('`--force-approved` is only valid with an AGY model.'),
+      '❌ `--force-approved` is only valid with an AGY model.',
+    );
+  }
+
 
   const previousPreferences = ctx.controls.cfg.preferences;
   const {
     ompModel: _ompModel,
     codexModel: _codexModel,
+    agyForceApproved: _agyForceApproved,
     ...preferences
   } = previousPreferences ?? {};
   ctx.controls.cfg.preferences = selected
-    ? { ...preferences, ompModel: selected }
+    ? {
+        ...preferences,
+        ompModel: selected,
+        ...(forceApproved ? { agyForceApproved: true } : {}),
+      }
     : preferences;
   try {
     await saveConfig(ctx.controls.cfg, ctx.controls.configPath);
@@ -908,6 +996,7 @@ async function applyModel(requested: string, ctx: CommandContext): Promise<void>
   const interruptedRuns = await ctx.activeRuns.stopAll();
   const label = selected ?? 'OMP default';
   const text = `✅ All Lark sessions will use \`${label}\` on their next turn.` +
+    (forceApproved ? '\n\n⚠️ AGY permission requests will be auto-approved for every run.' : '') +
     (interruptedRuns > 0 ? '\n\nActive runs were stopped so the model change takes effect immediately.' : '');
   await finishModelAction(ctx, modelSavedCard(selected, interruptedRuns > 0), text);
 }

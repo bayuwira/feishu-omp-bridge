@@ -5,6 +5,7 @@ import { renderOmpUiRequestElements } from './omp-ui';
 
 const REASONING_MAX = 1500;
 const COLLAPSE_TOOL_THRESHOLD = 3;
+const CARD_TABLE_LIMIT = 5;
 
 interface ToolGroup {
   kind: 'tools';
@@ -72,6 +73,8 @@ export function renderCard(state: RunState, scope?: string): object {
     if (state.footer) elements.push(footerStatus(state.footer));
     elements.push(stopButton());
   }
+
+  limitMarkdownTables(elements, CARD_TABLE_LIMIT);
 
   return {
     schema: '2.0',
@@ -304,4 +307,80 @@ function markdownChunks(content: string, maxChars = 12_000): string[] {
     chunks.push(content.slice(offset, offset + maxChars));
   }
   return chunks;
+}
+
+function limitMarkdownTables(value: unknown, maxTables: number): void {
+  let remaining = maxTables;
+
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+
+    const record = node as Record<string, unknown>;
+    if (record.tag === 'markdown' && typeof record.content === 'string') {
+      const limited = escapeExcessMarkdownTables(record.content, remaining);
+      record.content = limited.content;
+      remaining = limited.remaining;
+    }
+    for (const [key, child] of Object.entries(record)) {
+      if (record.tag === 'markdown' && key === 'content') continue;
+      visit(child);
+    }
+  };
+
+  visit(value);
+}
+
+function escapeExcessMarkdownTables(
+  content: string,
+  initialRemaining: number,
+): { content: string; remaining: number } {
+  const lines = content.split('\n');
+  let remaining = initialRemaining;
+  let fence: '`' | '~' | undefined;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const fenceMarker = line.trimStart().match(/^(`{3,}|~{3,})/)?.[1]?.[0] as '`' | '~' | undefined;
+    if (fenceMarker) {
+      if (!fence) fence = fenceMarker;
+      else if (fence === fenceMarker) fence = undefined;
+      continue;
+    }
+    if (fence || index + 1 >= lines.length) continue;
+
+    const columns = markdownTableCellCount(line);
+    if (columns === 0 || !isMarkdownTableSeparator(lines[index + 1]!, columns)) continue;
+    if (remaining > 0) {
+      remaining -= 1;
+      continue;
+    }
+
+    let end = index + 2;
+    while (end < lines.length && markdownTableCellCount(lines[end]!) > 0) end += 1;
+    for (let tableLine = index; tableLine < end; tableLine += 1) {
+      lines[tableLine] = lines[tableLine]!.replaceAll('|', '\\|');
+    }
+    index = end - 1;
+  }
+
+  return { content: lines.join('\n'), remaining };
+}
+
+function markdownTableCellCount(line: string): number {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return 0;
+  const bounded = trimmed.startsWith('|') && trimmed.endsWith('|');
+  const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+  const cells = inner.split('|');
+  return cells.length > 1 || bounded ? cells.length : 0;
+}
+
+function isMarkdownTableSeparator(line: string, columns: number): boolean {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells = trimmed.split('|');
+  return cells.length === columns && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()));
 }

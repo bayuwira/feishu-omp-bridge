@@ -45,12 +45,18 @@ When the user asks you to learn from a Lark thread, read the full thread first,
 then follow the knowledge-distillation workflow. Use the matching lark-doc,
 lark-sheets, or lark-base skill for document, spreadsheet, or Base operations.
 
+If AGY receives \`not_configured\` from \`lark-cli\` inside its sandbox, retry
+the same \`lark-cli\` command unsandboxed. The gateway host already has a
+verified user identity; do not run \`lark-cli config bind\` or ask the user to
+share offline copies before trying the unsandboxed command.
+
 `;
 
 export interface BuildOmpArgsOptions extends AgentRunOptions {
   sessionDir?: string;
   thinking?: string;
   tools?: string;
+  workspaceDirs?: string[];
 }
 
 export function buildOmpPrompt(prompt: string): string {
@@ -64,6 +70,11 @@ export function buildOmpArgs(opts: BuildOmpArgsOptions): string[] {
   if (sessionDir) args.push('--session-dir', sessionDir);
 
   const sessionId = clean(opts.sessionId);
+
+  for (const directory of opts.workspaceDirs ?? []) {
+    const cleaned = clean(directory);
+    if (cleaned) args.push('--add-dir', cleaned);
+  }
   if (sessionId) args.push('--resume', sessionId);
 
   const model = clean(opts.model);

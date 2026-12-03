@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   getAgyBinary,
+  getAgyForceApproved,
   getOmpBinary,
   getOmpModel,
   getOmpSessionDir,
   getOmpThinking,
   getOmpTools,
+  getWorkspaceDirs,
   type AppConfig,
 } from './schema';
 
@@ -24,6 +26,11 @@ describe('OMP preferences', () => {
   it('defaults and trims the AGY binary', () => {
     expect(getAgyBinary(cfg())).toBe('agy');
     expect(getAgyBinary(cfg({ agyBinary: ' /opt/bin/agy ' }))).toBe('/opt/bin/agy');
+  });
+
+  it('enables AGY force approval only when explicitly true', () => {
+    expect(getAgyForceApproved(cfg())).toBe(false);
+    expect(getAgyForceApproved(cfg({ agyForceApproved: true }))).toBe(true);
   });
 
   it('trims configured OMP binary and model', () => {
@@ -46,5 +53,12 @@ describe('OMP preferences', () => {
     expect(getOmpThinking(cfg({ ompThinking: ' xhigh ' }))).toBe('xhigh');
     expect(getOmpTools(cfg({ ompTools: ' read,bash ' }))).toBe('read,bash');
     expect(getOmpSessionDir(cfg({ ompSessionDir: ' /tmp/sessions ' }))).toBe('/tmp/sessions');
+  });
+
+  it('trims and deduplicates extra workspace directories', () => {
+    expect(getWorkspaceDirs(cfg({ workspaceDirs: [' /repo ', '', '/repo', '/other'] }))).toEqual([
+      '/repo',
+      '/other',
+    ]);
   });
 });
